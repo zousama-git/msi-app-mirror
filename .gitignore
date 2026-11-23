@@ -1,0 +1,13 @@
+# Build & IDE artifacts
+build/
+out/
+.vs/
+*.pdb
+*.obj
+*.res
+*.log
+*.user
+*.suo
+*.sln
+*.vcxproj*
+webview2_data/
