@@ -1,0 +1,64 @@
+:root {
+  --bg-chrome: #000000;
+  --bg-surface: #21242C;
+  --bg-surface-deep: #181B22;
+  --bg-popover-black: #050608;
+  --border-frame: #30353C;
+  --border-popover: #454954;
+  --divider: #2E323C;
+  --hover-slate: #454954;
+  --text-primary: #E8EAEF;
+  --text-secondary: #9AA0AC;
+  --text-muted: #6B717E;
+  --msi-red: #EB2C43;
+  --msi-indigo: #5B50F6;
+  --airplane-amber: #FFB54D;
+  --topbar-h: 32px;
+  --sidebar-w: 32px;
+  --mirror-dock-w: 290px;
+  --mirror-dock-top: 32px;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.hidden {
+  display: none !important;
+}
+
+/* Crisp SVG defaults */
+svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.35;
+  stroke-linecap: square;
+  stroke-linejoin: miter;
+  flex-shrink: 0;
+}
+
+button {
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  outline: none;
+}
+
