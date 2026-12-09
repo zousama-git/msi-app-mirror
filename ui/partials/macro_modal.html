@@ -1,0 +1,79 @@
+  <!-- MACRO MANAGER MODAL (Pixel-accurate MSI App Mirror macro manager) -->
+  <div id="modalMacroBackdrop" class="modal-backdrop hidden">
+    <div id="modalMacro" class="macro-modal" data-hit-region>
+      <div class="macro-titlebar">
+        <div class="macro-title-left">
+          <svg class="macro-logo-svg" viewBox="0 0 20 20">
+            <path d="M10 2.6a7.4 7.4 0 1 1-6.2 11.4" stroke="#E6E8EE" stroke-width="1.3" fill="none"/>
+            <path d="M3.8 6a7.4 7.4 0 0 1 6.2-3.4" stroke="#EB2C43" stroke-width="1.5" fill="none"/>
+            <polygon points="8.2,6.8 13.4,10 8.2,13.2" fill="#FFFFFF"/>
+          </svg>
+          <span>MSI App Mirror macro manager</span>
+        </div>
+        <div class="macro-title-right">
+          <button id="btnMacroClose" class="chrome-btn"><svg viewBox="0 0 18 18"><path d="M4.5 4.5l9 9M13.5 4.5l-9 9"/></svg></button>
+        </div>
+      </div>
+
+      <div class="macro-toolbar">
+        <div class="macro-tool-left">
+          <button id="btnRecordNewMacro" class="msi-grad-btn macro-rec-btn">
+            <span class="rec-circle" id="macroRecDot"></span>
+            <span id="macroRecBtnLabel">Record new macro</span>
+          </button>
+          <button class="macro-sec-btn" id="btnMacroScheduler" disabled>
+            <svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="11" rx="1"/><path d="M5 1.5v3M11 1.5v3M2 6.5h12"/></svg>
+            <span>Scheduler</span>
+          </button>
+        </div>
+        <div class="macro-search-box">
+          <input type="text" id="inputMacroSearch" placeholder="Search" />
+          <svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
+        </div>
+      </div>
+
+      <div class="macro-tabs">
+        <button class="macro-tab active" data-tab="all">
+          <svg viewBox="0 0 16 16"><path d="M2 4h12M5 8h9M5 12h9"/></svg>
+          <span>All macros</span>
+        </button>
+        <button class="macro-tab" data-tab="recent">
+          <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.8"/><path d="M8 4.8V8l2.4 1.6"/></svg>
+          <span>Recent</span>
+        </button>
+        <button class="macro-tab" data-tab="logs">
+          <svg viewBox="0 0 16 16"><path d="M4 4h9M4 8h9M4 12h9M2 4h.8M2 8h.8M2 12h.8"/></svg>
+          <span>Logs</span>
+        </button>
+      </div>
+
+      <div class="macro-content" id="macroEmptyView">
+        <div class="macro-empty-icon">
+          <svg viewBox="0 0 64 64">
+            <circle cx="32" cy="32" r="28" stroke="#AEB4C0" stroke-width="1.8" fill="none"/>
+            <path d="M32 18v18" stroke="#AEB4C0" stroke-width="2.2"/>
+            <circle cx="32" cy="43" r="1.6" fill="#AEB4C0"/>
+          </svg>
+        </div>
+        <div class="macro-empty-title">No macros</div>
+        <div class="macro-empty-desc">
+          Record or import macros to automate mundane in-game tasks. You can also import JSON macros.
+        </div>
+        <div class="macro-empty-actions">
+          <button id="btnEmptyRecord" class="msi-grad-btn macro-rec-btn">
+            <span class="rec-circle"></span>
+            <span>Record</span>
+          </button>
+          <button id="btnEmptyImport" class="macro-outline-btn">
+            <svg viewBox="0 0 16 16"><path d="M8 2.5v7.5M5.2 7.2L8 10l2.8-2.8M2.5 10.5v3h11v-3"/></svg>
+            <span>Import</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="macro-list-view hidden" id="macroListView">
+        <div id="macroRowsContainer" class="macro-rows"></div>
+      </div>
+    </div>
+  </div>
+
