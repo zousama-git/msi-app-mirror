@@ -483,6 +483,24 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow, bool selfTestMode, con
     m_msiRedCursor = CreateMsiRedCursor();
     LoadCustomGames();
     LoadSettings();
+    m_sidebarOpen = m_settings["sidebarOpen"].asBool(true);
+    m_pinToTop = m_settings["pinToTop"].asBool(false);
+    m_fixWindowSize = m_settings["fixWindowSize"].asBool(false);
+    m_onScreenControls = m_settings["onScreenControls"].asBool(false);
+    m_controlsOpacity = std::clamp(m_settings["controlsOpacity"].asInt(65), 5, 100);
+    m_ecoMode = m_settings["ecoMode"].asBool(false);
+    m_ecoSound = m_settings["ecoSound"].asBool(false);
+    m_ecoFps = std::clamp(m_settings["ecoFps"].asInt(5), 1, 30);
+    if (m_input) {
+        m_input->SetGameControlsEnabled(m_settings["gameControlsEnabled"].asBool(true));
+    }
+    if (m_renderer && m_ecoMode) {
+        m_renderer->SetEcoMode(m_ecoMode, m_ecoFps);
+    }
+    if (m_pinToTop) {
+        SetWindowPos(m_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        SetWindowPos(m_overlayHwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
     RefreshAudioDevices();
     ApplySettingsToDeviceAndStream(DefaultSettingsJson());
 
@@ -658,11 +676,19 @@ int AppWindow::RunMessageLoop() {
                 int w = wndRc.right - wndRc.left;
                 int h = wndRc.bottom - wndRc.top;
 
+                if (!IsIconic(m_hwnd)) {
+                    SetWindowPos(m_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                    SetWindowPos(m_overlayHwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                    if (m_hudHwnd && IsWindowVisible(m_hudHwnd)) {
+                        SetWindowPos(m_hudHwnd, m_overlayHwnd, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                    }
+                    DwmFlush();
+                }
+
                 HDC screenDc = GetDC(nullptr);
                 HDC memDc = CreateCompatibleDC(screenDc);
                 HBITMAP hbm = CreateCompatibleBitmap(screenDc, w, h);
                 HGDIOBJ old = SelectObject(memDc, hbm);
-                PrintWindow(m_hwnd, memDc, PW_RENDERFULLCONTENT);
                 BitBlt(memDc, 0, 0, w, h, screenDc, wndRc.left, wndRc.top, SRCCOPY);
                 if (m_overlayHwnd) {
                     HDC ovDc = GetDC(nullptr);
@@ -673,16 +699,17 @@ int AppWindow::RunMessageLoop() {
                     SelectObject(ovMem, ovOld);
                     SaveHbitmapToPng(ovBm, static_cast<UINT>(w), static_cast<UINT>(h), m_selfTestOutPath + L".overlay.png");
 
-                    // Composite overlay onto memDc outside m_currentViewportRect when desktop BitBlt is occluded
-                    HRGN ovRgn = CreateRectRgn(0, 0, w, h);
-                    if (GetWindowRgn(m_overlayHwnd, ovRgn) != ERROR) {
-                        ovOld = SelectObject(ovMem, ovBm);
-                        SelectClipRgn(memDc, ovRgn);
-                        BitBlt(memDc, 0, 0, w, h, ovMem, 0, 0, SRCCOPY);
-                        SelectClipRgn(memDc, nullptr);
-                        SelectObject(ovMem, ovOld);
+                    if (IsIconic(m_hwnd)) {
+                        HRGN ovRgn = CreateRectRgn(0, 0, w, h);
+                        if (GetWindowRgn(m_overlayHwnd, ovRgn) != ERROR) {
+                            ovOld = SelectObject(ovMem, ovBm);
+                            SelectClipRgn(memDc, ovRgn);
+                            BitBlt(memDc, 0, 0, w, h, ovMem, 0, 0, SRCCOPY);
+                            SelectClipRgn(memDc, nullptr);
+                            SelectObject(ovMem, ovOld);
+                        }
+                        DeleteObject(ovRgn);
                     }
-                    DeleteObject(ovRgn);
                     DeleteObject(ovBm);
                     DeleteDC(ovMem);
                     ReleaseDC(nullptr, ovDc);
@@ -769,8 +796,8 @@ void AppWindow::UpdateLayout() {
             vidH = m_session->GetScreenHeight();
         }
         if (vidW == 0 || vidH == 0) {
-            vidW = 1084;
-            vidH = 2412;
+            vidW = 1080;
+            vidH = 2400;
         }
 
         bool isLandscape = (vidW > vidH);
@@ -889,7 +916,7 @@ void AppWindow::SyncOverlayBoundsAndRegion() {
     }
 
     // Build exact HRGN for WebView2 overlay so D3D11 viewport has zero occlusion & direct Win32 input
-    if (m_modalCoversAll || m_controlsEditorOpen) {
+    if (m_modalCoversAll) {
         HRGN fullRgn = CreateRectRgn(0, 0, clientW, clientH);
         SetWindowRgn(m_overlayHwnd, fullRgn, TRUE);
         SyncHudOverlay();
@@ -946,7 +973,696 @@ void AppWindow::SyncOverlayBoundsAndRegion() {
 
 void AppWindow::SyncHudOverlay() {
     if (!m_hwnd || !m_hudHwnd || !m_gdiplusToken) return;
-    if (IsIconic(m_hwnd) || m_modalCoversAll || !m_session || !m_session->IsConnected() || !m_input) {
+    if (IsIconic(m_hwnd) || m_modalCoversAll || !m_input) {
+        ShowWindow(m_hudHwnd, SW_HIDE);
+        return;
+    }
+
+    // Toggle click-through ex-style: interactive in Edit Controls mode, transparent click-through during gameplay
+    {
+        LONG_PTR ex = GetWindowLongPtrW(m_hudHwnd, GWL_EXSTYLE);
+        if (m_controlsEditorOpen) {
+            if (ex & WS_EX_TRANSPARENT) {
+                SetWindowLongPtrW(m_hudHwnd, GWL_EXSTYLE, ex & ~static_cast<LONG_PTR>(WS_EX_TRANSPARENT));
+            }
+        } else {
+            if (!(ex & WS_EX_TRANSPARENT)) {
+                SetWindowLongPtrW(m_hudHwnd, GWL_EXSTYLE, ex | WS_EX_TRANSPARENT);
+            }
+        }
+    }
+
+    if (m_controlsEditorOpen) {
+        RECT clientRc{};
+        GetClientRect(m_hwnd, &clientRc);
+        int clientW = std::max(1, static_cast<int>(clientRc.right - clientRc.left));
+        int clientH = std::max(1, static_cast<int>(clientRc.bottom - clientRc.top));
+        int topH = ScaledPx(kTopBarLogicalH);
+        int sideW = m_sidebarOpen ? ScaledPx(kSidebarLogicalW) : 0;
+        int editorSideW = ScaledPx(248);
+        int border = IsZoomed(m_hwnd) ? 0 : 1;
+
+        int canvasX = border;
+        int canvasY = topH;
+        int canvasW = std::max(24, clientW - sideW - editorSideW - border * 2);
+        int canvasH = std::max(24, clientH - topH - border);
+        m_editorCanvasRect = {canvasX, canvasY, canvasX + canvasW, canvasY + canvasH};
+
+        double vpRelX = static_cast<double>(m_currentViewportRect.left - canvasX);
+        double vpRelY = static_cast<double>(m_currentViewportRect.top - canvasY);
+        double vpW = static_cast<double>(m_currentViewportRect.right - m_currentViewportRect.left);
+        double vpH = static_cast<double>(m_currentViewportRect.bottom - m_currentViewportRect.top);
+        double subX = vpRelX, subY = vpRelY, subW = std::max(1.0, vpW), subH = std::max(1.0, vpH);
+        uint32_t vidW = m_renderer ? m_renderer->GetVideoWidth() : 0;
+        uint32_t vidH = m_renderer ? m_renderer->GetVideoHeight() : 0;
+        if (vidW > 0 && vidH > 0 && vpW > 1.0 && vpH > 1.0) {
+            double vidAspect = static_cast<double>(vidW) / static_cast<double>(vidH);
+            double vpAspect = vpW / vpH;
+            if (vpAspect > vidAspect) {
+                subW = vpH * vidAspect;
+                subX = vpRelX + (vpW - subW) * 0.5;
+            } else {
+                subH = vpW / vidAspect;
+                subY = vpRelY + (vpH - subH) * 0.5;
+            }
+        }
+        m_editorSubX = subX;
+        m_editorSubY = subY;
+        m_editorSubW = std::max(1.0, subW);
+        m_editorSubH = std::max(1.0, subH);
+
+        m_editorHitTargets.clear();
+
+        HDC screenDc = GetDC(nullptr);
+        HDC memDc = CreateCompatibleDC(screenDc);
+        BITMAPV5HEADER bi{};
+        bi.bV5Size = sizeof(BITMAPV5HEADER);
+        bi.bV5Width = canvasW;
+        bi.bV5Height = -canvasH;
+        bi.bV5Planes = 1;
+        bi.bV5BitCount = 32;
+        bi.bV5Compression = BI_BITFIELDS;
+        bi.bV5RedMask   = 0x00FF0000;
+        bi.bV5GreenMask = 0x0000FF00;
+        bi.bV5BlueMask  = 0x000000FF;
+        bi.bV5AlphaMask = 0xFF000000;
+        uint32_t* bits = nullptr;
+        HBITMAP dib = CreateDIBSection(screenDc, reinterpret_cast<BITMAPINFO*>(&bi), DIB_RGB_COLORS, reinterpret_cast<void**>(&bits), nullptr, 0);
+        if (!dib || !bits) {
+            if (dib) DeleteObject(dib);
+            DeleteDC(memDc);
+            ReleaseDC(nullptr, screenDc);
+            return;
+        }
+        // Explicitly clear entire 32-bit alpha surface so zero stale pixels or black rectangles ever appear
+        memset(bits, 0, static_cast<size_t>(canvasW) * canvasH * 4);
+        HGDIOBJ oldBmp = SelectObject(memDc, dib);
+
+        const float scale = static_cast<float>(m_dpi) / 96.0f;
+        const json::Value draft = m_editorDraftJson.isObject() ? m_editorDraftJson : m_input->ExportBindingsJson();
+
+        {
+            Gdiplus::Bitmap bmp(canvasW, canvasH, canvasW * 4, PixelFormat32bppPARGB, reinterpret_cast<BYTE*>(bits));
+            Gdiplus::Graphics g(&bmp);
+            g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+            g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
+            g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
+
+            // 1. Full-screen semi-transparent dark dim overlay across the Edit Controls canvas
+            const BYTE dimAlpha = m_scriptEditingOpen ? 82 : 132;
+            Gdiplus::SolidBrush dimBrush(Gdiplus::Color(dimAlpha, 8, 10, 15));
+            g.FillRectangle(&dimBrush, 0, 0, canvasW, canvasH);
+
+            // Subtle dashed viewport frame
+            {
+                Gdiplus::Pen vpPen(Gdiplus::Color(115, 229, 37, 58), 1.0f);
+                vpPen.SetDashStyle(Gdiplus::DashStyleDash);
+                g.DrawRectangle(&vpPen,
+                    static_cast<float>(subX), static_cast<float>(subY),
+                    std::max(1.0f, static_cast<float>(subW - 1.0)),
+                    std::max(1.0f, static_cast<float>(subH - 1.0)));
+            }
+
+            Gdiplus::FontFamily ff(L"Segoe UI");
+            Gdiplus::Font fontKey(&ff, 11.0f * scale, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+            Gdiplus::Font fontSmall(&ff, 10.0f * scale, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+            Gdiplus::StringFormat sf;
+            sf.SetAlignment(Gdiplus::StringAlignmentCenter);
+            sf.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+
+            auto makeCapsule = [](Gdiplus::GraphicsPath& path, float x, float y, float w, float h) {
+                float d = std::min(w, h);
+                if (d < 2.0f) {
+                    path.AddRectangle(Gdiplus::RectF(x, y, w, h));
+                    return;
+                }
+                path.AddArc(x, y, d, d, 90.0f, 180.0f);
+                path.AddArc(x + w - d, y, d, d, 270.0f, 180.0f);
+                path.CloseFigure();
+            };
+
+            auto makeRoundRect = [](Gdiplus::GraphicsPath& path, float x, float y, float w, float h, float r) {
+                float d = std::min({r * 2.0f, w, h});
+                if (d < 1.0f) {
+                    path.AddRectangle(Gdiplus::RectF(x, y, w, h));
+                    return;
+                }
+                path.AddArc(x, y, d, d, 180.0f, 90.0f);
+                path.AddArc(x + w - d, y, d, d, 270.0f, 90.0f);
+                path.AddArc(x + w - d, y + h - d, d, d, 0.0f, 90.0f);
+                path.AddArc(x, y + h - d, d, d, 90.0f, 90.0f);
+                path.CloseFigure();
+            };
+
+            auto toRect = [](float x, float y, float w, float h, int pad = 0) -> RECT {
+                return RECT{
+                    static_cast<LONG>(std::floor(x)) - pad,
+                    static_cast<LONG>(std::floor(y)) - pad,
+                    static_cast<LONG>(std::ceil(x + w)) + pad,
+                    static_cast<LONG>(std::ceil(y + h)) + pad
+                };
+            };
+
+            auto clampCenter = [&](float& cx, float& cy, float halfW, float halfH) {
+                float margin = 10.0f * scale;
+                float minX = halfW + margin;
+                float maxX = std::max(minX, static_cast<float>(canvasW) - halfW - margin);
+                float minY = halfH + margin;
+                float maxY = std::max(minY, static_cast<float>(canvasH) - halfH - margin);
+                cx = std::clamp(cx, minX, maxX);
+                cy = std::clamp(cy, minY, maxY);
+            };
+
+            auto drawGearIcon = [&](float cx, float cy, float btnR, const std::string& btnKey, const std::string& ownerKey, const std::string& targetId) {
+                bool hov = (m_editorHoverBtnKey == btnKey);
+                Gdiplus::SolidBrush bg(Gdiplus::Color(245, 24, 25, 28));
+                Gdiplus::Pen border(hov ? Gdiplus::Color(255, 229, 37, 58) : Gdiplus::Color(235, 92, 98, 114), 1.3f * scale);
+                g.FillEllipse(&bg, cx - btnR, cy - btnR, btnR * 2.0f, btnR * 2.0f);
+                g.DrawEllipse(&border, cx - btnR, cy - btnR, btnR * 2.0f, btnR * 2.0f);
+
+                Gdiplus::Color icCol = hov ? Gdiplus::Color(255, 229, 37, 58) : Gdiplus::Color(245, 240, 242, 246);
+                Gdiplus::Pen icPen(icCol, 1.3f * scale);
+                float rIn = btnR * 0.28f;
+                float rMid = btnR * 0.48f;
+                float rOut = btnR * 0.68f;
+                for (int i = 0; i < 8; ++i) {
+                    float ang = static_cast<float>(i) * 0.78539816f;
+                    float ca = std::cos(ang), sa = std::sin(ang);
+                    g.DrawLine(&icPen, cx + ca * rMid, cy + sa * rMid, cx + ca * rOut, cy + sa * rOut);
+                }
+                g.DrawEllipse(&icPen, cx - rMid, cy - rMid, rMid * 2.0f, rMid * 2.0f);
+                Gdiplus::SolidBrush holeBrush(Gdiplus::Color(245, 24, 25, 28));
+                g.FillEllipse(&holeBrush, cx - rIn, cy - rIn, rIn * 2.0f, rIn * 2.0f);
+
+                EditorHitTarget ht;
+                ht.kind = targetId.empty() ? "aim_gear" : "script_gear";
+                ht.id = targetId;
+                ht.ownerNodeKey = ownerKey;
+                ht.rc = toRect(cx - btnR, cy - btnR, btnR * 2.0f, btnR * 2.0f, 2);
+                ht.hoverRc = ht.rc;
+                m_editorHitTargets.push_back(std::move(ht));
+            };
+
+            auto drawDeleteBadge = [&](float cx, float cy, const std::string& delKind, const std::string& id, const std::string& ownerKey) {
+                float br = 8.5f * scale;
+                std::string btnKey = delKind + ":" + id;
+                bool hov = (m_editorHoverBtnKey == btnKey);
+                Gdiplus::SolidBrush bg(hov ? Gdiplus::Color(250, 229, 37, 58) : Gdiplus::Color(242, 36, 39, 48));
+                Gdiplus::Pen border(hov ? Gdiplus::Color(255, 255, 255, 255) : Gdiplus::Color(235, 100, 108, 124), 1.2f * scale);
+                g.FillEllipse(&bg, cx - br, cy - br, br * 2.0f, br * 2.0f);
+                g.DrawEllipse(&border, cx - br, cy - br, br * 2.0f, br * 2.0f);
+                Gdiplus::Pen xPen(Gdiplus::Color(255, 255, 255, 255), 1.5f * scale);
+                float d = br * 0.38f;
+                g.DrawLine(&xPen, cx - d, cy - d, cx + d, cy + d);
+                g.DrawLine(&xPen, cx + d, cy - d, cx - d, cy + d);
+
+                EditorHitTarget ht;
+                ht.kind = delKind;
+                ht.id = id;
+                ht.ownerNodeKey = ownerKey;
+                ht.rc = toRect(cx - br, cy - br, br * 2.0f, br * 2.0f, 3);
+                ht.hoverRc = ht.rc;
+                m_editorHitTargets.push_back(std::move(ht));
+            };
+
+            auto measureKeyPill = [&](const std::string& label, float minW, float padX) -> float {
+                std::wstring wl = Utf8ToWide(label.empty() ? "?" : label);
+                Gdiplus::RectF bound;
+                g.MeasureString(wl.c_str(), -1, &fontKey, Gdiplus::PointF(0, 0), &bound);
+                return std::max(minW, bound.Width + padX);
+            };
+
+            auto drawWhiteKeyPill = [&](float cx, float cy, const std::string& label, bool activeBorder, float* outW = nullptr, float* outH = nullptr) {
+                std::string disp = label.empty() ? "?" : label;
+                float ph = 24.0f * scale;
+                float pw = measureKeyPill(disp, 28.0f * scale, 16.0f * scale);
+                float x0 = cx - pw * 0.5f;
+                float y0 = cy - ph * 0.5f;
+
+                // Soft per-pixel alpha drop shadow
+                Gdiplus::GraphicsPath shPath;
+                makeCapsule(shPath, x0, y0 + 2.0f * scale, pw, ph);
+                Gdiplus::SolidBrush shBrush(Gdiplus::Color(95, 0, 0, 0));
+                g.FillPath(&shBrush, &shPath);
+
+                Gdiplus::GraphicsPath path;
+                makeCapsule(path, x0, y0, pw, ph);
+                Gdiplus::SolidBrush fill(Gdiplus::Color(252, 255, 255, 255));
+                Gdiplus::Pen pen(activeBorder ? Gdiplus::Color(255, 229, 37, 58) : Gdiplus::Color(245, 213, 217, 226), 1.7f * scale);
+                g.FillPath(&fill, &path);
+                g.DrawPath(&pen, &path);
+
+                std::wstring wl = Utf8ToWide(disp);
+                Gdiplus::SolidBrush txt(disp == "?" ? Gdiplus::Color(255, 229, 37, 58) : Gdiplus::Color(255, 21, 23, 29));
+                g.DrawString(wl.c_str(), -1, &fontKey, Gdiplus::RectF(x0, y0, pw, ph), &sf, &txt);
+                if (outW) *outW = pw;
+                if (outH) *outH = ph;
+            };
+
+            if (!m_scriptEditingOpen) {
+                const auto& aimObj = draft["aim"];
+                const bool aimEnabled = aimObj.isObject() && aimObj["enabled"].asBool(false);
+
+                // 2. Aim Zone dashed rectangle + label + 8 resize handles
+                if (aimEnabled) {
+                    float zx = std::clamp(static_cast<float>(draft["aimZoneX"].asDouble(0.50)), 0.0f, 0.92f);
+                    float zy = std::clamp(static_cast<float>(draft["aimZoneY"].asDouble(0.00)), 0.0f, 0.92f);
+                    float zw = std::clamp(static_cast<float>(draft["aimZoneW"].asDouble(0.50)), 0.08f, 1.0f - zx);
+                    float zh = std::clamp(static_cast<float>(draft["aimZoneH"].asDouble(1.00)), 0.08f, 1.0f - zy);
+                    float rx = static_cast<float>(subX + zx * subW);
+                    float ry = static_cast<float>(subY + zy * subH);
+                    float rw = std::max(20.0f, static_cast<float>(zw * subW));
+                    float rh = std::max(20.0f, static_cast<float>(zh * subH));
+
+                    Gdiplus::SolidBrush azFill(Gdiplus::Color(24, 91, 80, 246));
+                    Gdiplus::Pen azPen(Gdiplus::Color(215, 91, 80, 246), 1.6f * scale);
+                    azPen.SetDashStyle(Gdiplus::DashStyleDash);
+                    g.FillRectangle(&azFill, rx, ry, rw, rh);
+                    g.DrawRectangle(&azPen, rx, ry, rw, rh);
+
+                    // "Aim Zone" pill header inside top-left
+                    float lw = 64.0f * scale, lh = 19.0f * scale;
+                    float lx = rx + 5.0f * scale, ly = ry + 4.0f * scale;
+                    Gdiplus::GraphicsPath lblPath;
+                    makeRoundRect(lblPath, lx, ly, lw, lh, 3.5f * scale);
+                    Gdiplus::SolidBrush lblFill(Gdiplus::Color(232, 91, 80, 246));
+                    g.FillPath(&lblFill, &lblPath);
+                    Gdiplus::SolidBrush lblTxt(Gdiplus::Color(255, 255, 255, 255));
+                    g.DrawString(L"Aim Zone", -1, &fontSmall, Gdiplus::RectF(lx, ly, lw, lh), &sf, &lblTxt);
+
+                    EditorHitTarget azMove;
+                    azMove.kind = "az_move";
+                    azMove.ownerNodeKey = "az";
+                    azMove.rc = toRect(lx, ly, lw, lh, 3);
+                    azMove.hoverRc = azMove.rc;
+                    m_editorHitTargets.push_back(std::move(azMove));
+
+                    struct HPos { const char* id; float x; float y; };
+                    HPos handles[8] = {
+                        {"nw", rx, ry}, {"n", rx + rw * 0.5f, ry}, {"ne", rx + rw, ry},
+                        {"e", rx + rw, ry + rh * 0.5f}, {"se", rx + rw, ry + rh},
+                        {"s", rx + rw * 0.5f, ry + rh}, {"sw", rx, ry + rh}, {"w", rx, ry + rh * 0.5f}
+                    };
+                    float hs = 9.0f * scale;
+                    Gdiplus::SolidBrush hFill(Gdiplus::Color(255, 91, 80, 246));
+                    Gdiplus::Pen hBorder(Gdiplus::Color(255, 255, 255, 255), 1.1f * scale);
+                    for (const auto& hp : handles) {
+                        float hx = std::clamp(hp.x - hs * 0.5f, 1.0f, std::max(1.0f, static_cast<float>(canvasW) - hs - 1.0f));
+                        float hy = std::clamp(hp.y - hs * 0.5f, 1.0f, std::max(1.0f, static_cast<float>(canvasH) - hs - 1.0f));
+                        g.FillRectangle(&hFill, hx, hy, hs, hs);
+                        g.DrawRectangle(&hBorder, hx, hy, hs, hs);
+                        EditorHitTarget ht;
+                        ht.kind = "az_handle";
+                        ht.id = hp.id;
+                        ht.ownerNodeKey = "az";
+                        ht.rc = toRect(hx, hy, hs, hs, 4);
+                        ht.hoverRc = ht.rc;
+                        m_editorHitTargets.push_back(std::move(ht));
+                    }
+                }
+
+                // 3. D-Pad ring + W/A/S/D keycaps
+                if (draft["dpadEnabled"].asBool(false)) {
+                    float nx = static_cast<float>(draft["dpadX"].asDouble(0.18));
+                    float ny = static_cast<float>(draft["dpadY"].asDouble(0.74));
+                    float ringR = 56.0f * scale;
+                    float cx = static_cast<float>(subX + nx * subW);
+                    float cy = static_cast<float>(subY + ny * subH);
+                    clampCenter(cx, cy, ringR, ringR);
+                    const std::string ownerKey = "dpad";
+                    bool hov = (m_editorHoverNodeKey == ownerKey);
+
+                    Gdiplus::SolidBrush sh(Gdiplus::Color(80, 0, 0, 0));
+                    g.FillEllipse(&sh, cx - ringR, cy - ringR + 2.5f * scale, ringR * 2.0f, ringR * 2.0f);
+
+                    Gdiplus::SolidBrush ringFill(Gdiplus::Color(135, 15, 17, 22));
+                    Gdiplus::Pen ringPen(Gdiplus::Color(255, 229, 37, 58), (hov ? 2.6f : 2.0f) * scale);
+                    g.FillEllipse(&ringFill, cx - ringR, cy - ringR, ringR * 2.0f, ringR * 2.0f);
+                    g.DrawEllipse(&ringPen, cx - ringR, cy - ringR, ringR * 2.0f, ringR * 2.0f);
+
+                    float capSz = 24.0f * scale;
+                    float off = ringR - 8.0f * scale - capSz * 0.5f;
+                    struct Cap { const wchar_t* t; float dx; float dy; };
+                    Cap caps[4] = {{L"W", 0.0f, -off}, {L"S", 0.0f, off}, {L"A", -off, 0.0f}, {L"D", off, 0.0f}};
+                    Gdiplus::SolidBrush capFill(Gdiplus::Color(252, 255, 255, 255));
+                    Gdiplus::SolidBrush capTxt(Gdiplus::Color(255, 21, 23, 29));
+                    for (const auto& c : caps) {
+                        Gdiplus::GraphicsPath cp;
+                        makeRoundRect(cp, cx + c.dx - capSz * 0.5f, cy + c.dy - capSz * 0.5f, capSz, capSz, 3.5f * scale);
+                        g.FillPath(&capFill, &cp);
+                        g.DrawString(c.t, -1, &fontKey, Gdiplus::RectF(cx + c.dx - capSz * 0.5f, cy + c.dy - capSz * 0.5f, capSz, capSz), &sf, &capTxt);
+                    }
+
+                    EditorHitTarget ht;
+                    ht.kind = "drag_dpad";
+                    ht.ownerNodeKey = ownerKey;
+                    ht.label = "W/A/S/D";
+                    ht.normX = nx;
+                    ht.normY = ny;
+                    ht.rc = toRect(cx - ringR, cy - ringR, ringR * 2.0f, ringR * 2.0f, 0);
+                    ht.hoverRc = toRect(cx - ringR, cy - ringR, ringR * 2.0f, ringR * 2.0f, static_cast<int>(12 * scale));
+                    m_editorHitTargets.push_back(std::move(ht));
+
+                    if (hov) {
+                        drawDeleteBadge(cx + ringR * 0.72f, cy - ringR * 0.72f, "delete_dpad", "dpad", ownerKey);
+                    }
+                }
+
+                // 4. Aim, pan and shoot node + X/Y steppers + gear + Fire mouse + Free look eye
+                if (aimEnabled) {
+                    float nx = static_cast<float>(aimObj["x"].asDouble(0.65));
+                    float ny = static_cast<float>(aimObj["y"].asDouble(0.50));
+                    float coreR = 26.0f * scale;
+                    float stepW = 46.0f * scale;
+                    float gap = 8.0f * scale;
+                    float totalHalfW = coreR + gap + stepW;
+                    float totalHalfH = coreR + 10.0f * scale;
+                    float cx = static_cast<float>(subX + nx * subW);
+                    float cy = static_cast<float>(subY + ny * subH);
+                    clampCenter(cx, cy, totalHalfW, totalHalfH);
+                    const std::string ownerKey = "aim";
+                    bool hov = (m_editorHoverNodeKey == ownerKey);
+
+                    Gdiplus::SolidBrush coreSh(Gdiplus::Color(90, 0, 0, 0));
+                    g.FillEllipse(&coreSh, cx - coreR, cy - coreR + 2.0f * scale, coreR * 2.0f, coreR * 2.0f);
+                    Gdiplus::SolidBrush coreFill(Gdiplus::Color(150, 18, 20, 26));
+                    Gdiplus::Pen corePen(Gdiplus::Color(255, 229, 37, 58), (hov ? 2.5f : 2.0f) * scale);
+                    g.FillEllipse(&coreFill, cx - coreR, cy - coreR, coreR * 2.0f, coreR * 2.0f);
+                    g.DrawEllipse(&corePen, cx - coreR, cy - coreR, coreR * 2.0f, coreR * 2.0f);
+
+                    std::string aimLbl = aimObj["startStopLabel"].asString("F1");
+                    drawWhiteKeyPill(cx, cy, aimLbl, hov);
+
+                    EditorHitTarget ht;
+                    ht.kind = "drag_aim";
+                    ht.ownerNodeKey = ownerKey;
+                    ht.label = aimLbl;
+                    ht.normX = nx;
+                    ht.normY = ny;
+                    ht.rc = toRect(cx - coreR, cy - coreR, coreR * 2.0f, coreR * 2.0f, 0);
+                    ht.hoverRc = toRect(cx - totalHalfW, cy - totalHalfH, totalHalfW * 2.0f, totalHalfH * 2.0f, 6);
+                    m_editorHitTargets.push_back(std::move(ht));
+
+                    // Stepper helper (left X, right Y)
+                    auto drawStepper = [&](float sx, const std::wstring& txt, const std::string& upKind, const std::string& dnKind) {
+                        float bw = stepW, bh = 42.0f * scale;
+                        Gdiplus::GraphicsPath spBg;
+                        makeRoundRect(spBg, sx - bw * 0.5f, cy - bh * 0.5f, bw, bh, 6.0f * scale);
+                        Gdiplus::SolidBrush spFill(Gdiplus::Color(155, 16, 18, 24));
+                        g.FillPath(&spFill, &spBg);
+
+                        bool hovUp = (m_editorHoverBtnKey == upKind);
+                        bool hovDn = (m_editorHoverBtnKey == dnKind);
+                        Gdiplus::SolidBrush upCol(hovUp ? Gdiplus::Color(255, 229, 37, 58) : Gdiplus::Color(235, 232, 234, 239));
+                        Gdiplus::SolidBrush dnCol(hovDn ? Gdiplus::Color(255, 229, 37, 58) : Gdiplus::Color(235, 232, 234, 239));
+                        float aw = 4.5f * scale, ah = 4.5f * scale;
+                        Gdiplus::PointF triUp[3] = {{sx, cy - 16.0f * scale}, {sx - aw, cy - 16.0f * scale + ah}, {sx + aw, cy - 16.0f * scale + ah}};
+                        Gdiplus::PointF triDn[3] = {{sx, cy + 16.0f * scale}, {sx - aw, cy + 16.0f * scale - ah}, {sx + aw, cy + 16.0f * scale - ah}};
+                        g.FillPolygon(&upCol, triUp, 3);
+                        g.FillPolygon(&dnCol, triDn, 3);
+
+                        Gdiplus::SolidBrush valTxt(Gdiplus::Color(255, 255, 255, 255));
+                        g.DrawString(txt.c_str(), -1, &fontSmall, Gdiplus::RectF(sx - bw * 0.5f, cy - 8.0f * scale, bw, 16.0f * scale), &sf, &valTxt);
+
+                        EditorHitTarget hu;
+                        hu.kind = upKind;
+                        hu.ownerNodeKey = ownerKey;
+                        hu.rc = toRect(sx - bw * 0.5f, cy - bh * 0.5f, bw, bh * 0.38f, 2);
+                        hu.hoverRc = hu.rc;
+                        m_editorHitTargets.push_back(std::move(hu));
+
+                        EditorHitTarget hd;
+                        hd.kind = dnKind;
+                        hd.ownerNodeKey = ownerKey;
+                        hd.rc = toRect(sx - bw * 0.5f, cy + bh * 0.12f, bw, bh * 0.38f, 2);
+                        hd.hoverRc = hd.rc;
+                        m_editorHitTargets.push_back(std::move(hd));
+                    };
+
+                    wchar_t bufX[32]{}, bufY[32]{};
+                    swprintf_s(bufX, L"X %.2f", aimObj["sensX"].asDouble(1.30));
+                    swprintf_s(bufY, L"%.2f Y", aimObj["sensY"].asDouble(1.70));
+                    drawStepper(cx - coreR - gap - stepW * 0.5f, bufX, "aim_step_x_up", "aim_step_x_down");
+                    drawStepper(cx + coreR + gap + stepW * 0.5f, bufY, "aim_step_y_up", "aim_step_y_down");
+
+                    // Aim gear button at bottom-right of core circle
+                    drawGearIcon(cx + coreR * 0.72f, cy + coreR * 0.72f, 9.5f * scale, "aim_gear:", ownerKey, "");
+
+                    // Fire with left click mouse icon
+                    if (aimObj["fireEnabled"].asBool(true)) {
+                        float fnx = static_cast<float>(aimObj["fireX"].asDouble(0.74));
+                        float fny = static_cast<float>(aimObj["fireY"].asDouble(0.72));
+                        float mw = 24.0f * scale, mh = 33.0f * scale;
+                        float fcx = static_cast<float>(subX + fnx * subW);
+                        float fcy = static_cast<float>(subY + fny * subH);
+                        clampCenter(fcx, fcy, mw * 0.5f + 6.0f * scale, mh * 0.5f + 6.0f * scale);
+                        const std::string fOwner = "fire";
+                        bool fHov = (m_editorHoverNodeKey == fOwner);
+
+                        float mx0 = fcx - mw * 0.5f, my0 = fcy - mh * 0.5f;
+                        auto makeVerticalMouse = [](Gdiplus::GraphicsPath& path, float x, float y, float w, float h) {
+                            float d = std::min(w, h);
+                            path.AddArc(x, y, d, d, 180.0f, 180.0f);
+                            path.AddArc(x, y + h - d, d, d, 0.0f, 180.0f);
+                            path.CloseFigure();
+                        };
+                        Gdiplus::GraphicsPath shMouse;
+                        makeVerticalMouse(shMouse, mx0, my0 + 2.0f * scale, mw, mh);
+                        Gdiplus::SolidBrush shB(Gdiplus::Color(105, 0, 0, 0));
+                        g.FillPath(&shB, &shMouse);
+
+                        Gdiplus::GraphicsPath mouseBody;
+                        makeVerticalMouse(mouseBody, mx0, my0, mw, mh);
+                        Gdiplus::SolidBrush mFill(Gdiplus::Color(245, 24, 25, 28));
+                        g.FillPath(&mFill, &mouseBody);
+
+                        // Highlighted red left mouse button quadrant
+                        {
+                            Gdiplus::Region clipRgn(&mouseBody);
+                            clipRgn.Intersect(Gdiplus::RectF(mx0, my0, mw * 0.5f, mh * 0.44f));
+                            Gdiplus::SolidBrush redBtn(Gdiplus::Color(245, 229, 37, 58));
+                            g.FillRegion(&redBtn, &clipRgn);
+                        }
+
+                        Gdiplus::Pen mPen(fHov ? Gdiplus::Color(255, 229, 37, 58) : Gdiplus::Color(245, 232, 234, 239), 1.7f * scale);
+                        g.DrawPath(&mPen, &mouseBody);
+                        g.DrawLine(&mPen, fcx, my0, fcx, my0 + mh * 0.44f);
+                        g.DrawLine(&mPen, mx0, my0 + mh * 0.44f, mx0 + mw, my0 + mh * 0.44f);
+
+                        EditorHitTarget fht;
+                        fht.kind = "drag_fire";
+                        fht.ownerNodeKey = fOwner;
+                        fht.label = "Left click (Fire)";
+                        fht.normX = fnx;
+                        fht.normY = fny;
+                        fht.rc = toRect(mx0, my0, mw, mh, 2);
+                        fht.hoverRc = toRect(mx0, my0, mw, mh, static_cast<int>(10 * scale));
+                        m_editorHitTargets.push_back(std::move(fht));
+
+                        if (fHov) {
+                            drawDeleteBadge(mx0 + mw + 2.0f * scale, my0 - 2.0f * scale, "delete_fire", "fire", fOwner);
+                        }
+                    }
+
+                    // Free look eye node
+                    if (aimObj["lookAroundEnabled"].asBool(false)) {
+                        float lnx = static_cast<float>(aimObj["freeLookX"].asDouble(0.78));
+                        float lny = static_cast<float>(aimObj["freeLookY"].asDouble(0.25));
+                        if (lnx < 0.0f) lnx = 0.78f;
+                        if (lny < 0.0f) lny = 0.25f;
+                        std::string flLbl = aimObj["freeLookLabel"].asString("Alt");
+                        if (flLbl.empty()) flLbl = "Alt";
+                        float pillW = measureKeyPill(flLbl, 28.0f * scale, 16.0f * scale);
+                        float halfW = std::max(18.0f * scale, pillW * 0.5f) + 6.0f * scale;
+                        float halfH = 26.0f * scale;
+                        float lcx = static_cast<float>(subX + lnx * subW);
+                        float lcy = static_cast<float>(subY + lny * subH);
+                        clampCenter(lcx, lcy, halfW, halfH);
+                        const std::string lOwner = "freelook";
+                        bool lHov = (m_editorHoverNodeKey == lOwner);
+
+                        float eyeY = lcy - 11.0f * scale;
+                        float ew = 28.0f * scale, eh = 15.0f * scale;
+                        Gdiplus::GraphicsPath eyePath;
+                        eyePath.AddBezier(lcx - ew * 0.5f, eyeY, lcx - ew * 0.22f, eyeY - eh * 0.8f, lcx + ew * 0.22f, eyeY - eh * 0.8f, lcx + ew * 0.5f, eyeY);
+                        eyePath.AddBezier(lcx + ew * 0.5f, eyeY, lcx + ew * 0.22f, eyeY + eh * 0.8f, lcx - ew * 0.22f, eyeY + eh * 0.8f, lcx - ew * 0.5f, eyeY);
+                        eyePath.CloseFigure();
+                        Gdiplus::SolidBrush eyeFill(Gdiplus::Color(220, 24, 25, 28));
+                        Gdiplus::Pen eyePen(lHov ? Gdiplus::Color(255, 229, 37, 58) : Gdiplus::Color(245, 255, 255, 255), 1.8f * scale);
+                        g.FillPath(&eyeFill, &eyePath);
+                        g.DrawPath(&eyePen, &eyePath);
+                        Gdiplus::SolidBrush iris(Gdiplus::Color(255, 229, 37, 58));
+                        float ir = 3.8f * scale;
+                        g.FillEllipse(&iris, lcx - ir, eyeY - ir, ir * 2.0f, ir * 2.0f);
+
+                        drawWhiteKeyPill(lcx, lcy + 11.0f * scale, flLbl, lHov);
+
+                        EditorHitTarget lht;
+                        lht.kind = "drag_freelook";
+                        lht.ownerNodeKey = lOwner;
+                        lht.label = flLbl;
+                        lht.normX = lnx;
+                        lht.normY = lny;
+                        lht.rc = toRect(lcx - halfW, lcy - halfH, halfW * 2.0f, halfH * 2.0f, 0);
+                        lht.hoverRc = toRect(lcx - halfW, lcy - halfH, halfW * 2.0f, halfH * 2.0f, static_cast<int>(10 * scale));
+                        m_editorHitTargets.push_back(std::move(lht));
+
+                        if (lHov) {
+                            drawDeleteBadge(lcx + halfW - 2.0f * scale, lcy - halfH + 2.0f * scale, "delete_freelook", "freelook", lOwner);
+                        }
+                    }
+                }
+
+                // 5. Tap / Repeat / Script nodes
+                if (draft.contains("taps") && draft["taps"].isArray()) {
+                    for (const auto& t : draft["taps"].asArray()) {
+                        std::string id = t["id"].asString();
+                        std::string kind = t["kind"].asString("tap");
+                        std::string lbl = t["label"].asString("?");
+                        if (lbl.empty()) lbl = "?";
+                        float tnx = static_cast<float>(t["x"].asDouble(0.50));
+                        float tny = static_cast<float>(t["y"].asDouble(0.50));
+                        std::string ownerKey = "tap:" + id;
+                        bool hov = (m_editorHoverNodeKey == ownerKey);
+                        bool sel = (!m_editorSelectedId.empty() && m_editorSelectedId == id);
+                        bool active = hov || sel;
+
+                        float tcx = static_cast<float>(subX + tnx * subW);
+                        float tcy = static_cast<float>(subY + tny * subH);
+                        float pw = 0.0f, ph = 0.0f;
+
+                        if (kind == "script") {
+                            std::wstring wl = Utf8ToWide(lbl);
+                            Gdiplus::RectF bound;
+                            g.MeasureString(wl.c_str(), -1, &fontKey, Gdiplus::PointF(0, 0), &bound);
+                            ph = 26.0f * scale;
+                            float iconW = 16.0f * scale;
+                            pw = std::max(46.0f * scale, bound.Width + iconW + 20.0f * scale);
+                            clampCenter(tcx, tcy, pw * 0.5f + 8.0f * scale, ph * 0.5f + 8.0f * scale);
+                            float x0 = tcx - pw * 0.5f, y0 = tcy - ph * 0.5f;
+
+                            Gdiplus::GraphicsPath shP;
+                            makeCapsule(shP, x0, y0 + 2.0f * scale, pw, ph);
+                            Gdiplus::SolidBrush shB(Gdiplus::Color(110, 0, 0, 0));
+                            g.FillPath(&shB, &shP);
+
+                            Gdiplus::GraphicsPath path;
+                            makeCapsule(path, x0, y0, pw, ph);
+                            Gdiplus::SolidBrush fill(Gdiplus::Color(246, 24, 25, 28));
+                            Gdiplus::Pen pen(Gdiplus::Color(255, 229, 37, 58), (active ? 2.2f : 1.7f) * scale);
+                            g.FillPath(&fill, &path);
+                            g.DrawPath(&pen, &path);
+
+                            // </> vector code icon
+                            Gdiplus::Pen codePen(Gdiplus::Color(255, 229, 37, 58), 1.5f * scale);
+                            float ix = x0 + 10.0f * scale, iy = tcy;
+                            g.DrawLine(&codePen, ix + 3.0f * scale, iy - 3.5f * scale, ix, iy);
+                            g.DrawLine(&codePen, ix, iy, ix + 3.0f * scale, iy + 3.5f * scale);
+                            g.DrawLine(&codePen, ix + 10.5f * scale, iy - 3.5f * scale, ix + 13.5f * scale, iy);
+                            g.DrawLine(&codePen, ix + 13.5f * scale, iy, ix + 10.5f * scale, iy + 3.5f * scale);
+                            g.DrawLine(&codePen, ix + 8.0f * scale, iy - 4.2f * scale, ix + 5.5f * scale, iy + 4.2f * scale);
+
+                            Gdiplus::SolidBrush txt(Gdiplus::Color(255, 255, 255, 255));
+                            g.DrawString(wl.c_str(), -1, &fontKey,
+                                Gdiplus::RectF(x0 + iconW + 6.0f * scale, y0, pw - iconW - 12.0f * scale, ph), &sf, &txt);
+
+                            EditorHitTarget tht;
+                            tht.kind = "drag_tap";
+                            tht.id = id;
+                            tht.ownerNodeKey = ownerKey;
+                            tht.label = lbl;
+                            tht.normX = tnx;
+                            tht.normY = tny;
+                            tht.rc = toRect(x0, y0, pw, ph, 2);
+                            tht.hoverRc = toRect(x0, y0, pw, ph, static_cast<int>(11 * scale));
+                            m_editorHitTargets.push_back(std::move(tht));
+
+                            drawGearIcon(x0 + pw - 2.0f * scale, y0 + ph - 1.0f * scale, 8.5f * scale, "script_gear:" + id, ownerKey, id);
+                            if (active) {
+                                drawDeleteBadge(x0 + pw + 1.0f * scale, y0 - 2.0f * scale, "delete_tap", id, ownerKey);
+                            }
+                        } else if (kind == "repeat") {
+                            float estW = measureKeyPill(lbl, 28.0f * scale, 16.0f * scale) + 10.0f * scale;
+                            float estH = 34.0f * scale;
+                            clampCenter(tcx, tcy, estW * 0.5f + 6.0f * scale, estH * 0.5f + 6.0f * scale);
+
+                            drawWhiteKeyPill(tcx, tcy, lbl, active, &pw, &ph);
+                            float rw = pw + 10.0f * scale, rh = ph + 10.0f * scale;
+                            Gdiplus::GraphicsPath rPath;
+                            makeCapsule(rPath, tcx - rw * 0.5f, tcy - rh * 0.5f, rw, rh);
+                            Gdiplus::Pen rPen(Gdiplus::Color(255, 229, 37, 58), 2.0f * scale);
+                            g.DrawPath(&rPen, &rPath);
+
+                            EditorHitTarget tht;
+                            tht.kind = "drag_tap";
+                            tht.id = id;
+                            tht.ownerNodeKey = ownerKey;
+                            tht.label = lbl;
+                            tht.normX = tnx;
+                            tht.normY = tny;
+                            tht.rc = toRect(tcx - rw * 0.5f, tcy - rh * 0.5f, rw, rh, 2);
+                            tht.hoverRc = toRect(tcx - rw * 0.5f, tcy - rh * 0.5f, rw, rh, static_cast<int>(10 * scale));
+                            m_editorHitTargets.push_back(std::move(tht));
+
+                            if (active) {
+                                drawDeleteBadge(tcx + rw * 0.5f + 1.0f * scale, tcy - rh * 0.5f - 1.0f * scale, "delete_tap", id, ownerKey);
+                            }
+                        } else {
+                            float estW = measureKeyPill(lbl, 28.0f * scale, 16.0f * scale);
+                            float estH = 24.0f * scale;
+                            clampCenter(tcx, tcy, estW * 0.5f + 6.0f * scale, estH * 0.5f + 6.0f * scale);
+                            drawWhiteKeyPill(tcx, tcy, lbl, active, &pw, &ph);
+
+                            EditorHitTarget tht;
+                            tht.kind = "drag_tap";
+                            tht.id = id;
+                            tht.ownerNodeKey = ownerKey;
+                            tht.label = lbl;
+                            tht.normX = tnx;
+                            tht.normY = tny;
+                            tht.rc = toRect(tcx - pw * 0.5f, tcy - ph * 0.5f, pw, ph, 2);
+                            tht.hoverRc = toRect(tcx - pw * 0.5f, tcy - ph * 0.5f, pw, ph, static_cast<int>(10 * scale));
+                            m_editorHitTargets.push_back(std::move(tht));
+
+                            if (active) {
+                                drawDeleteBadge(tcx + pw * 0.5f + 2.0f * scale, tcy - ph * 0.5f - 2.0f * scale, "delete_tap", id, ownerKey);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 6. Palette drag-and-drop preview ghost over canvas
+            if (m_dragGhostActive) {
+                float gx = static_cast<float>(subX + m_dragGhostNormX * subW);
+                float gy = static_cast<float>(subY + m_dragGhostNormY * subH);
+                float gr = 17.0f * scale;
+                clampCenter(gx, gy, gr, gr);
+                Gdiplus::SolidBrush gFill(Gdiplus::Color(215, 24, 25, 28));
+                Gdiplus::Pen gPen(Gdiplus::Color(255, 229, 37, 58), 2.0f * scale);
+                g.FillEllipse(&gFill, gx - gr, gy - gr, gr * 2.0f, gr * 2.0f);
+                g.DrawEllipse(&gPen, gx - gr, gy - gr, gr * 2.0f, gr * 2.0f);
+                Gdiplus::SolidBrush gDot(Gdiplus::Color(255, 229, 37, 58));
+                g.FillEllipse(&gDot, gx - 3.5f * scale, gy - 3.5f * scale, 7.0f * scale, 7.0f * scale);
+            }
+        }
+
+        POINT ptDst{canvasX, canvasY};
+        ClientToScreen(m_hwnd, &ptDst);
+        POINT ptSrc{0, 0};
+        SIZE szWnd{canvasW, canvasH};
+        BLENDFUNCTION bf{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+        UpdateLayeredWindow(m_hudHwnd, screenDc, &ptDst, &szWnd, memDc, &ptSrc, 0, &bf, ULW_ALPHA);
+        SetWindowPos(m_hudHwnd, m_overlayHwnd, ptDst.x, ptDst.y, canvasW, canvasH, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+
+        SelectObject(memDc, oldBmp);
+        DeleteObject(dib);
+        DeleteDC(memDc);
+        ReleaseDC(nullptr, screenDc);
+        return;
+    }
+
+    if (!m_session || !m_session->IsConnected()) {
         ShowWindow(m_hudHwnd, SW_HIDE);
         return;
     }
@@ -958,10 +1674,9 @@ void AppWindow::SyncHudOverlay() {
     std::vector<KeyTapBinding> taps;
     m_input->GetOverlaySnapshot(dpadEnabled, dpadX, dpadY, aim, taps);
 
-    bool showEditorAimZone = m_controlsEditorOpen && aim.enabled;
-    bool showBadges = !m_controlsEditorOpen && gcEnabled && m_onScreenControls;
-    bool showCrosshair = !m_controlsEditorOpen && gcEnabled && aim.enabled && aim.crosshair;
-    if (!showEditorAimZone && !showBadges && !showCrosshair) {
+    bool showBadges = gcEnabled && m_onScreenControls;
+    bool showCrosshair = gcEnabled && aim.enabled && aim.crosshair;
+    if (!showBadges && !showCrosshair) {
         // Keep WS_EX_LAYERED window shown with 0-alpha content to avoid Win32 hide/unhide stale surface quirks
         HDC screenDc = GetDC(nullptr);
         HDC memDc = CreateCompatibleDC(screenDc);
@@ -1064,8 +1779,8 @@ void AppWindow::SyncHudOverlay() {
             float ph = 20.0f;
             float cx = static_cast<float>(subX + nx * subW);
             float cy = static_cast<float>(subY + ny * subH);
-            float x0 = cx - pw * 0.5f;
-            float y0 = cy - ph * 0.5f;
+            float x0 = std::clamp(cx - pw * 0.5f, 2.0f, std::max(2.0f, static_cast<float>(vpW) - pw - 2.0f));
+            float y0 = std::clamp(cy - ph * 0.5f, 2.0f, std::max(2.0f, static_cast<float>(vpH) - ph - 2.0f));
             float r = ph * 0.5f;
 
             Gdiplus::GraphicsPath path;
@@ -1082,23 +1797,6 @@ void AppWindow::SyncHudOverlay() {
             Gdiplus::RectF tr(x0, y0, pw, ph);
             g.DrawString(wl.c_str(), -1, &font, tr, &sf, &txtBrush);
         };
-
-        if (showEditorAimZone) {
-            auto bJson = m_input->ExportBindingsJson();
-            float zx = std::clamp(static_cast<float>(bJson["aimZoneX"].asDouble(0.50)), 0.0f, 0.92f);
-            float zy = std::clamp(static_cast<float>(bJson["aimZoneY"].asDouble(0.00)), 0.0f, 0.92f);
-            float zw = std::clamp(static_cast<float>(bJson["aimZoneW"].asDouble(0.50)), 0.08f, 1.0f - zx);
-            float zh = std::clamp(static_cast<float>(bJson["aimZoneH"].asDouble(1.00)), 0.08f, 1.0f - zy);
-            float rx = static_cast<float>(subX + zx * subW);
-            float ry = static_cast<float>(subY + zy * subH);
-            float rw = std::max(10.0f, static_cast<float>(zw * subW - 2.0));
-            float rh = std::max(10.0f, static_cast<float>(zh * subH - 2.0));
-            Gdiplus::SolidBrush azFill(Gdiplus::Color(22, 91, 80, 246));
-            Gdiplus::Pen azPen(Gdiplus::Color(210, 91, 80, 246), 1.6f);
-            azPen.SetDashStyle(Gdiplus::DashStyleDash);
-            g.FillRectangle(&azFill, rx, ry, rw, rh);
-            g.DrawRectangle(&azPen, rx, ry, rw, rh);
-        }
 
         if (showBadges) {
             if (dpadEnabled) {
@@ -1300,6 +1998,8 @@ void AppWindow::ToggleFullscreen() {
 
 void AppWindow::SetPinToTop(bool pin) {
     m_pinToTop = pin;
+    m_settings["pinToTop"] = m_pinToTop;
+    SaveSettings();
     HWND z = pin ? HWND_TOPMOST : HWND_NOTOPMOST;
     SetWindowPos(m_hwnd, z, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     SetWindowPos(m_overlayHwnd, z, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -1308,6 +2008,8 @@ void AppWindow::SetPinToTop(bool pin) {
 
 void AppWindow::SetFixWindowSize(bool fix) {
     m_fixWindowSize = fix;
+    m_settings["fixWindowSize"] = m_fixWindowSize;
+    SaveSettings();
     SyncOverlayBoundsAndRegion();
     BroadcastFullState();
 }
@@ -1694,22 +2396,29 @@ void AppWindow::ApplySettingsToDeviceAndStream(const json::Value& prevSettings) 
                 }
                 int cw = cur["customWidth"].asInt(0);
                 int ch = cur["customHeight"].asInt(0);
-                if (cw != prev["customWidth"].asInt(0) || ch != prev["customHeight"].asInt(0)) {
+                int prevCw = prev["customWidth"].asInt(0);
+                int prevCh = prev["customHeight"].asInt(0);
+                if (cw != prevCw || ch != prevCh) {
                     if (cw >= 240 && ch >= 240) {
                         m_adb->SetCustomDisplaySize(serial, cw, ch);
+                        if (m_session && m_session->IsConnected()) {
+                            m_session->RequestReconnect();
+                        }
+                    } else if (prevCw > 0 || prevCh > 0) {
+                        m_adb->SetCustomDisplaySize(serial, 0, 0);
                         if (m_session && m_session->IsConnected()) {
                             m_session->RequestReconnect();
                         }
                     }
                 }
                 int dpiVal = cur["pixelDensity"].asInt(0);
-                if (dpiVal != prev["pixelDensity"].asInt(0) && dpiVal > 0) {
-                    m_adb->SetCustomDensity(serial, dpiVal);
+                int prevDpi = prev["pixelDensity"].asInt(0);
+                if (dpiVal != prevDpi) {
+                    m_adb->SetCustomDensity(serial, dpiVal > 0 ? dpiVal : 0);
                 }
                 std::string orient = cur["screenOrientation"].asString("auto");
                 if (orient != prev["screenOrientation"].asString("auto")) {
-                    if (orient == "0") m_adb->SetRotationMode(serial, "portrait");
-                    else if (orient == "90") m_adb->SetRotationMode(serial, "landscape");
+                    m_adb->SetRotationMode(serial, orient);
                 }
                 int ptrSpeed = cur["pointerSpeed"].asInt(-99);
                 if (ptrSpeed != prev["pointerSpeed"].asInt(-99) && ptrSpeed != -99) {
@@ -1817,6 +2526,10 @@ void AppWindow::FetchAppsAsync(const std::string& serial, bool forceRefresh) {
     std::thread([this, serial, iconDir, jar = serverJar.wstring()]() {
         if (m_alive.load()) {
             auto apps = m_adb->FetchInstalledAppsWithIcons(serial, jar, iconDir);
+            for (int retry = 0; retry < 2 && apps.empty() && m_alive.load(); ++retry) {
+                Sleep(1500); // device may still be busy starting the mirror server
+                apps = m_adb->FetchInstalledAppsWithIcons(serial, jar, iconDir);
+            }
             if (m_alive.load()) {
                 {
                     std::lock_guard<std::mutex> lock(m_appsMutex);
@@ -1873,6 +2586,8 @@ void AppWindow::HandleWebMessage(const json::Value& msg) {
         DestroyWindow(m_hwnd);
     } else if (type == "toggle_sidebar") {
         m_sidebarOpen = !m_sidebarOpen;
+        m_settings["sidebarOpen"] = m_sidebarOpen;
+        SaveSettings();
         UpdateLayout();
         BroadcastFullState();
     } else if (type == "set_pin_to_top") {
@@ -1995,13 +2710,20 @@ void AppWindow::HandleWebMessage(const json::Value& msg) {
         }
     } else if (type == "set_game_controls") {
         if (msg.contains("enabled") && m_input) {
-            m_input->SetGameControlsEnabled(msg["enabled"].asBool(true));
+            bool en = msg["enabled"].asBool(true);
+            m_input->SetGameControlsEnabled(en);
+            m_settings["gameControlsEnabled"] = en;
+            SaveSettings();
         }
         if (msg.contains("onScreen")) {
             m_onScreenControls = msg["onScreen"].asBool(false);
+            m_settings["onScreenControls"] = m_onScreenControls;
+            SaveSettings();
         }
         if (msg.contains("opacity")) {
             m_controlsOpacity = std::clamp(msg["opacity"].asInt(65), 5, 100);
+            m_settings["controlsOpacity"] = m_controlsOpacity;
+            SaveSettings();
         }
         if (msg.contains("scheme") && m_input) {
             m_input->SetScheme(msg["scheme"].asString("Standard"));
@@ -2021,9 +2743,50 @@ void AppWindow::HandleWebMessage(const json::Value& msg) {
         BroadcastFullState();
     } else if (type == "set_controls_editor_open") {
         m_controlsEditorOpen = msg["open"].asBool(false);
+        if (!m_controlsEditorOpen) {
+            m_scriptEditingOpen = false;
+            m_editorDraftJson = json::Value(nullptr);
+            m_editorSelectedId.clear();
+            m_editorHoverNodeKey.clear();
+            m_editorHoverBtnKey.clear();
+            m_editorDragKind.clear();
+            m_dragGhostActive = false;
+        } else {
+            if (msg.contains("draft") && msg["draft"].isObject()) {
+                m_editorDraftJson = msg["draft"];
+            } else if (m_input) {
+                m_editorDraftJson = m_input->ExportBindingsJson();
+            }
+            if (msg.contains("scriptEditing")) {
+                m_scriptEditingOpen = msg["scriptEditing"].asBool(false);
+            }
+        }
         UpdateLayout();
         SyncHudOverlay();
         BroadcastFullState();
+    } else if (type == "sync_editor_canvas") {
+        if (msg.contains("draft") && msg["draft"].isObject()) {
+            m_editorDraftJson = msg["draft"];
+        }
+        if (msg.contains("selectedId")) {
+            m_editorSelectedId = msg["selectedId"].asString();
+        }
+        if (msg.contains("scriptEditing")) {
+            m_scriptEditingOpen = m_controlsEditorOpen && msg["scriptEditing"].asBool(false);
+        }
+        SyncHudOverlay();
+    } else if (type == "ce_drag_ghost") {
+        bool active = m_controlsEditorOpen && msg["active"].asBool(false);
+        m_dragGhostActive = active;
+        if (active) {
+            m_dragGhostKind = msg["kind"].asString();
+            m_dragGhostNormX = std::clamp(static_cast<float>(msg["x"].asDouble(0.50)), 0.005f, 0.995f);
+            m_dragGhostNormY = std::clamp(static_cast<float>(msg["y"].asDouble(0.50)), 0.005f, 0.995f);
+        }
+        SyncHudOverlay();
+    } else if (type == "set_script_editing_open") {
+        m_scriptEditingOpen = m_controlsEditorOpen && msg["open"].asBool(false);
+        SyncHudOverlay();
     } else if (type == "focus_viewport") {
         SetForegroundWindow(m_hwnd);
         if (m_viewportHwnd) SetFocus(m_viewportHwnd);
@@ -2055,6 +2818,7 @@ void AppWindow::HandleWebMessage(const json::Value& msg) {
         BroadcastFullState();
     } else if (type == "restore_all_defaults") {
         json::Value prev = m_settings;
+        bool wasAirplane = m_airplaneMode;
         m_settings = DefaultSettingsJson();
         SaveSettings();
         {
@@ -2062,19 +2826,70 @@ void AppWindow::HandleWebMessage(const json::Value& msg) {
             m_pinnedGamePkgs.clear();
         }
         SaveCustomGames();
-        if (m_input) m_input->ResetAllProfilesToDefault();
+        if (m_input) {
+            m_input->ResetAllProfilesToDefault();
+            m_input->ClearAllMacros();
+            m_input->SetGameControlsEnabled(true);
+        }
+        m_controlsEditorOpen = false;
+        m_scriptEditingOpen = false;
         m_ecoMode = false;
         m_ecoSound = false;
         m_ecoFps = 5;
         m_onScreenControls = false;
         m_controlsOpacity = 65;
+        m_muted = false;
+        m_volume = 80;
+        m_airplaneMode = false;
+        if (m_session) m_session->SetAudioOutputVolume(m_volume, m_muted);
         if (m_renderer) m_renderer->SetEcoMode(false, 5);
+        // Window / layout preferences
+        if (m_fullscreen) ToggleFullscreen();
+        if (m_pinToTop) SetPinToTop(false);
+        if (m_fixWindowSize) SetFixWindowSize(false);
+        if (IsZoomed(m_hwnd)) ShowWindow(m_hwnd, SW_RESTORE);
+        m_sidebarOpen = true;
+        m_viewMode = "home";
+        {
+            int screenW = GetSystemMetrics(SM_CXSCREEN);
+            int screenH = GetSystemMetrics(SM_CYSCREEN);
+            int initW = 1152;
+            int initH = 682;
+            int posX = std::max(20, (screenW - initW) / 2);
+            int posY = std::max(20, (screenH - initH) / 2);
+            SetWindowPos(m_hwnd, HWND_NOTOPMOST, posX, posY, initW, initH, SWP_NOACTIVATE);
+        }
         ApplySettingsToDeviceAndStream(prev);
+        // Undo every device-side tweak the app may have applied
+        std::string serial = m_session ? m_session->GetActiveSerial() : "";
+        if (!serial.empty() && m_adb) {
+            m_bgWorkers.fetch_add(1);
+            std::thread([this, serial, wasAirplane]() {
+                if (m_alive.load()) {
+                    m_adb->SetCustomDisplaySize(serial, 0, 0);
+                    m_adb->SetCustomDensity(serial, 0);
+                    m_adb->SetRotationMode(serial, "auto");
+                    m_adb->SetPerformanceMode(serial, false);
+                    m_adb->SetFastAnimations(serial, false);
+                    m_adb->SetShowTouches(serial, false);
+                    m_adb->SetPointerLocation(serial, false);
+                    if (wasAirplane) m_adb->SetAirplaneMode(serial, false);
+                    if (m_session && m_session->IsConnected()) m_session->RequestReconnect();
+                }
+                m_bgWorkers.fetch_sub(1);
+            }).detach();
+        }
+        UpdateLayout();
         UpdateDetectedCategory();
         SyncHudOverlay();
+        if (m_webview && m_webview->IsReady()) {
+            json::Object rstEv;
+            rstEv["type"] = "ui_restored_defaults";
+            m_webview->PostJson(json::Value(std::move(rstEv)));
+        }
         BroadcastApps();
         BroadcastFullState();
-        SendToast("All settings restored to system defaults");
+        SendToast("Everything restored to factory defaults");
     } else if (type == "trim_memory") {
         if (m_renderer) m_renderer->TrimGpuMemory();
         std::string serial = m_session ? m_session->GetActiveSerial() : "";
@@ -2124,6 +2939,10 @@ void AppWindow::HandleWebMessage(const json::Value& msg) {
         if (msg.contains("enabled")) m_ecoMode = msg["enabled"].asBool(m_ecoMode);
         if (msg.contains("sound")) m_ecoSound = msg["sound"].asBool(m_ecoSound);
         if (msg.contains("fps")) m_ecoFps = std::clamp(msg["fps"].asInt(m_ecoFps), 1, 30);
+        m_settings["ecoMode"] = m_ecoMode;
+        m_settings["ecoSound"] = m_ecoSound;
+        m_settings["ecoFps"] = m_ecoFps;
+        SaveSettings();
         if (m_renderer) m_renderer->SetEcoMode(m_ecoMode, m_ecoFps);
         if (m_ecoMode && !m_ecoSound) {
             m_muted = true;
@@ -2201,11 +3020,11 @@ void AppWindow::HandleWebMessage(const json::Value& msg) {
         }
         m_activeGamePkg = pkg;
         m_activeGameLabel = appLabel;
-        if (m_input) m_input->SetActiveForegroundPackage(pkg);
-        UpdateDiscordPresence("Playing " + appLabel);
-        if (m_input && IsFpsPackageOrLabel(pkg, appLabel)) {
-            m_input->SetScheme("Standard");
+        if (m_input) {
+            m_input->SetActiveForegroundPackage(pkg);
+            m_input->SelectProfileForPackage(pkg);
         }
+        UpdateDiscordPresence("Playing " + appLabel);
         UpdateDetectedCategory();
         SyncHudOverlay();
         std::string serial = m_session ? m_session->GetActiveSerial() : "";
@@ -2372,7 +3191,11 @@ void AppWindow::HandleWebMessage(const json::Value& msg) {
         if (GetSaveFileNameW(&ofn)) {
             json::Object bundle;
             bundle["settings"] = m_settings;
-            if (m_input) bundle["macros"] = m_input->ExportMacrosJson();
+            if (m_input) {
+                bundle["macros"] = m_input->ExportMacrosJson();
+                bundle["profiles"] = m_input->ExportProfilesJson();
+                bundle["activeProfile"] = m_input->GetScheme();
+            }
             json::Array gamesArr;
             {
                 std::lock_guard<std::mutex> lock(m_appsMutex);
@@ -2409,7 +3232,20 @@ void AppWindow::HandleWebMessage(const json::Value& msg) {
                         m_settings[k] = v;
                     }
                     SaveSettings();
+                    m_onScreenControls = m_settings["onScreenControls"].asBool(false);
+                    m_controlsOpacity = std::clamp(m_settings["controlsOpacity"].asInt(65), 5, 100);
                     ApplySettingsToDeviceAndStream(prev);
+                }
+                if (m_input) {
+                    if (parsed["profiles"].isArray()) {
+                        m_input->ReplaceProfilesFromJson(parsed["profiles"], parsed["activeProfile"].asString("Standard"));
+                    }
+                    if (parsed["macros"].isArray()) {
+                        m_input->ClearAllMacros();
+                        for (const auto& mc : parsed["macros"].asArray()) {
+                            m_input->ImportMacroJson(mc);
+                        }
+                    }
                 }
                 if (parsed["customGames"].isArray()) {
                     std::lock_guard<std::mutex> lock(m_appsMutex);
@@ -2669,7 +3505,7 @@ LRESULT CALLBACK AppWindow::ViewportWndProc(HWND hwnd, UINT msg, WPARAM wParam, 
 
 LRESULT CALLBACK AppWindow::OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     if (msg == WM_ERASEBKGND) {
-        return 1; // Transparent DComp WebView2 host; never paint solid black background
+        return 1;
     }
     if (msg == WM_CLOSE) {
         return 0; // Lifecycle owned by main window
@@ -2678,11 +3514,336 @@ LRESULT CALLBACK AppWindow::OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, L
 }
 
 LRESULT CALLBACK AppWindow::HudWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    if (msg == WM_NCHITTEST) {
-        return HTTRANSPARENT;
+    AppWindow* self = nullptr;
+    if (msg == WM_NCCREATE) {
+        auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
+        self = static_cast<AppWindow*>(cs->lpCreateParams);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+    } else {
+        self = reinterpret_cast<AppWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     }
+    return self ? self->HandleHudMessage(hwnd, msg, wParam, lParam) : DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+LRESULT AppWindow::HandleHudMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     if (msg == WM_CLOSE) {
         return 0;
+    }
+    if (msg == WM_NCHITTEST) {
+        return m_controlsEditorOpen ? HTCLIENT : HTTRANSPARENT;
+    }
+    if (!m_controlsEditorOpen) {
+        return DefWindowProcW(hwnd, msg, wParam, lParam);
+    }
+
+    auto hitTopTarget = [&](int mx, int my, bool useHoverRect = false) -> const EditorHitTarget* {
+        POINT pt{mx, my};
+        for (auto it = m_editorHitTargets.rbegin(); it != m_editorHitTargets.rend(); ++it) {
+            const RECT& r = useHoverRect ? it->hoverRc : it->rc;
+            if (PtInRect(&r, pt)) {
+                return &(*it);
+            }
+        }
+        return nullptr;
+    };
+
+    auto mapCanvasToNorm = [&](int mx, int my, float& outNx, float& outNy) {
+        double sw = std::max(1.0, m_editorSubW);
+        double sh = std::max(1.0, m_editorSubH);
+        outNx = std::clamp(static_cast<float>((static_cast<double>(mx) - m_editorSubX) / sw), 0.005f, 0.995f);
+        outNy = std::clamp(static_cast<float>((static_cast<double>(my) - m_editorSubY) / sh), 0.005f, 0.995f);
+    };
+
+    switch (msg) {
+        case WM_SETCURSOR: {
+            if (LOWORD(lParam) == HTCLIENT) {
+                POINT pt{};
+                GetCursorPos(&pt);
+                ScreenToClient(hwnd, &pt);
+                if (m_scriptEditingOpen) {
+                    SetCursor(LoadCursorW(nullptr, IDC_CROSS));
+                    return TRUE;
+                }
+                const EditorHitTarget* ht = hitTopTarget(pt.x, pt.y, false);
+                LPCWSTR curId = IDC_ARROW;
+                if (ht) {
+                    if (ht->kind == "az_handle") {
+                        if (ht->id == "nw" || ht->id == "se") curId = IDC_SIZENWSE;
+                        else if (ht->id == "ne" || ht->id == "sw") curId = IDC_SIZENESW;
+                        else if (ht->id == "e" || ht->id == "w") curId = IDC_SIZEWE;
+                        else curId = IDC_SIZENS;
+                    } else if (ht->kind.rfind("drag_", 0) == 0 || ht->kind == "az_move") {
+                        curId = IDC_SIZEALL;
+                    } else {
+                        curId = IDC_HAND;
+                    }
+                } else if (m_settings["cursorStyle"].asString("msi") == "msi" && m_msiRedCursor) {
+                    SetCursor(m_msiRedCursor);
+                    return TRUE;
+                }
+                SetCursor(LoadCursorW(nullptr, curId));
+                return TRUE;
+            }
+            break;
+        }
+        case WM_MOUSELEAVE: {
+            m_hudTrackingLeave = false;
+            if (!m_editorHoverNodeKey.empty() || !m_editorHoverBtnKey.empty()) {
+                m_editorHoverNodeKey.clear();
+                m_editorHoverBtnKey.clear();
+                SyncHudOverlay();
+            }
+            return 0;
+        }
+        case WM_MOUSEMOVE: {
+            int mx = GET_X_LPARAM(lParam);
+            int my = GET_Y_LPARAM(lParam);
+            if (!m_hudTrackingLeave) {
+                TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hwnd, 0};
+                if (TrackMouseEvent(&tme)) m_hudTrackingLeave = true;
+            }
+
+            if (!m_editorDragKind.empty()) {
+                if (!m_editorDragMoved &&
+                    std::hypot(mx - m_editorDragStartPt.x, my - m_editorDragStartPt.y) > 3.0) {
+                    m_editorDragMoved = true;
+                }
+                if (!m_editorDragMoved) return 0;
+
+                if (!m_editorDraftJson.isObject() && m_input) {
+                    m_editorDraftJson = m_input->ExportBindingsJson();
+                }
+
+                float nx = 0.5f, ny = 0.5f;
+                mapCanvasToNorm(mx, my, nx, ny);
+
+                json::Object ev;
+                ev["type"] = "ce_canvas_action";
+                ev["action"] = "move";
+                ev["target"] = m_editorDragKind;
+                ev["id"] = m_editorDragId;
+
+                if (m_editorDragKind == "drag_dpad") {
+                    m_editorDraftJson["dpadX"] = static_cast<double>(nx);
+                    m_editorDraftJson["dpadY"] = static_cast<double>(ny);
+                    ev["x"] = static_cast<double>(nx);
+                    ev["y"] = static_cast<double>(ny);
+                } else if (m_editorDragKind == "drag_aim") {
+                    m_editorDraftJson["aim"]["x"] = static_cast<double>(nx);
+                    m_editorDraftJson["aim"]["y"] = static_cast<double>(ny);
+                    ev["x"] = static_cast<double>(nx);
+                    ev["y"] = static_cast<double>(ny);
+                } else if (m_editorDragKind == "drag_fire") {
+                    m_editorDraftJson["aim"]["fireX"] = static_cast<double>(nx);
+                    m_editorDraftJson["aim"]["fireY"] = static_cast<double>(ny);
+                    ev["x"] = static_cast<double>(nx);
+                    ev["y"] = static_cast<double>(ny);
+                } else if (m_editorDragKind == "drag_freelook") {
+                    m_editorDraftJson["aim"]["freeLookX"] = static_cast<double>(nx);
+                    m_editorDraftJson["aim"]["freeLookY"] = static_cast<double>(ny);
+                    ev["x"] = static_cast<double>(nx);
+                    ev["y"] = static_cast<double>(ny);
+                } else if (m_editorDragKind == "drag_tap") {
+                    if (m_editorDraftJson.contains("taps") && m_editorDraftJson["taps"].isArray()) {
+                        for (auto& t : m_editorDraftJson["taps"].asArrayMut()) {
+                            if (t["id"].asString() == m_editorDragId) {
+                                t["x"] = static_cast<double>(nx);
+                                t["y"] = static_cast<double>(ny);
+                                break;
+                            }
+                        }
+                    }
+                    ev["x"] = static_cast<double>(nx);
+                    ev["y"] = static_cast<double>(ny);
+                } else if (m_editorDragKind == "az_move" || m_editorDragKind == "az_handle") {
+                    float dx = static_cast<float>((mx - m_editorDragStartPt.x) / std::max(1.0, m_editorSubW));
+                    float dy = static_cast<float>((my - m_editorDragStartPt.y) / std::max(1.0, m_editorSubH));
+                    float azX = m_editorDragOrigX, azY = m_editorDragOrigY;
+                    float azW = m_editorDragOrigW, azH = m_editorDragOrigH;
+                    if (m_editorDragKind == "az_move") {
+                        azX = std::clamp(m_editorDragOrigX + dx, 0.0f, 1.0f - azW);
+                        azY = std::clamp(m_editorDragOrigY + dy, 0.0f, 1.0f - azH);
+                    } else {
+                        if (m_editorDragId.find('w') != std::string::npos) {
+                            float rx = std::clamp(m_editorDragOrigX + dx, 0.0f, m_editorDragOrigX + m_editorDragOrigW - 0.08f);
+                            azW = m_editorDragOrigW + (m_editorDragOrigX - rx);
+                            azX = rx;
+                        }
+                        if (m_editorDragId.find('e') != std::string::npos) {
+                            azW = std::clamp(m_editorDragOrigW + dx, 0.08f, 1.0f - azX);
+                        }
+                        if (m_editorDragId.find('n') != std::string::npos) {
+                            float ry = std::clamp(m_editorDragOrigY + dy, 0.0f, m_editorDragOrigY + m_editorDragOrigH - 0.08f);
+                            azH = m_editorDragOrigH + (m_editorDragOrigY - ry);
+                            azY = ry;
+                        }
+                        if (m_editorDragId.find('s') != std::string::npos) {
+                            azH = std::clamp(m_editorDragOrigH + dy, 0.08f, 1.0f - azY);
+                        }
+                    }
+                    m_editorDraftJson["aimZoneX"] = static_cast<double>(azX);
+                    m_editorDraftJson["aimZoneY"] = static_cast<double>(azY);
+                    m_editorDraftJson["aimZoneW"] = static_cast<double>(azW);
+                    m_editorDraftJson["aimZoneH"] = static_cast<double>(azH);
+                    ev["azX"] = static_cast<double>(azX);
+                    ev["azY"] = static_cast<double>(azY);
+                    ev["azW"] = static_cast<double>(azW);
+                    ev["azH"] = static_cast<double>(azH);
+                }
+
+                SyncHudOverlay();
+                if (m_webview && m_webview->IsReady()) {
+                    m_webview->PostJson(json::Value(std::move(ev)));
+                }
+                return 0;
+            }
+
+            const EditorHitTarget* exact = hitTopTarget(mx, my, false);
+            const EditorHitTarget* hovTarget = exact ? exact : hitTopTarget(mx, my, true);
+            std::string nextNodeKey = hovTarget ? hovTarget->ownerNodeKey : "";
+            std::string nextBtnKey;
+            if (exact && exact->kind.rfind("drag_", 0) != 0 && exact->kind.rfind("az_", 0) != 0) {
+                nextBtnKey = exact->kind + (exact->id.empty() ? ":" : (":" + exact->id));
+                if (exact->kind.rfind("aim_step_", 0) == 0) nextBtnKey = exact->kind;
+            }
+            if (nextNodeKey != m_editorHoverNodeKey || nextBtnKey != m_editorHoverBtnKey) {
+                m_editorHoverNodeKey = std::move(nextNodeKey);
+                m_editorHoverBtnKey = std::move(nextBtnKey);
+                SyncHudOverlay();
+            }
+            return 0;
+        }
+        case WM_LBUTTONDOWN: {
+            int mx = GET_X_LPARAM(lParam);
+            int my = GET_Y_LPARAM(lParam);
+            if (m_scriptEditingOpen) {
+                return 0;
+            }
+            const EditorHitTarget* ht = hitTopTarget(mx, my, false);
+            if (!ht) {
+                if (!m_editorSelectedId.empty()) {
+                    m_editorSelectedId.clear();
+                    SyncHudOverlay();
+                }
+                return 0;
+            }
+
+            if (ht->kind.rfind("delete_", 0) == 0) {
+                json::Object ev;
+                ev["type"] = "ce_canvas_action";
+                ev["action"] = "delete";
+                ev["target"] = ht->kind;
+                ev["id"] = ht->id;
+                if (m_webview && m_webview->IsReady()) m_webview->PostJson(json::Value(std::move(ev)));
+                return 0;
+            }
+            if (ht->kind == "aim_gear") {
+                json::Object ev;
+                ev["type"] = "ce_canvas_action";
+                ev["action"] = "open_aim_drawer";
+                if (m_webview && m_webview->IsReady()) {
+                    m_webview->PostJson(json::Value(std::move(ev)));
+                    SetForegroundWindow(m_overlayHwnd);
+                    m_webview->FocusWebView();
+                }
+                return 0;
+            }
+            if (ht->kind == "script_gear") {
+                json::Object ev;
+                ev["type"] = "ce_canvas_action";
+                ev["action"] = "open_script_drawer";
+                ev["id"] = ht->id;
+                if (m_webview && m_webview->IsReady()) {
+                    m_webview->PostJson(json::Value(std::move(ev)));
+                    SetForegroundWindow(m_overlayHwnd);
+                    m_webview->FocusWebView();
+                }
+                return 0;
+            }
+            if (ht->kind.rfind("aim_step_", 0) == 0) {
+                json::Object ev;
+                ev["type"] = "ce_canvas_action";
+                ev["action"] = "aim_step";
+                ev["axis"] = (ht->kind.find("_x_") != std::string::npos) ? "x" : "y";
+                ev["dir"] = (ht->kind.find("_up") != std::string::npos) ? 1 : -1;
+                if (m_webview && m_webview->IsReady()) m_webview->PostJson(json::Value(std::move(ev)));
+                return 0;
+            }
+
+            if (ht->kind.rfind("drag_", 0) == 0 || ht->kind.rfind("az_", 0) == 0) {
+                m_editorDragKind = ht->kind;
+                m_editorDragId = ht->id;
+                m_editorDragStartPt = {mx, my};
+                m_editorDragMoved = false;
+                if (ht->kind == "drag_tap") {
+                    m_editorSelectedId = ht->id;
+                    SyncHudOverlay();
+                } else if (ht->kind == "az_move" || ht->kind == "az_handle") {
+                    const json::Value& d = m_editorDraftJson.isObject() ? m_editorDraftJson : m_input->ExportBindingsJson();
+                    m_editorDragOrigX = std::clamp(static_cast<float>(d["aimZoneX"].asDouble(0.50)), 0.0f, 0.92f);
+                    m_editorDragOrigY = std::clamp(static_cast<float>(d["aimZoneY"].asDouble(0.00)), 0.0f, 0.92f);
+                    m_editorDragOrigW = std::clamp(static_cast<float>(d["aimZoneW"].asDouble(0.50)), 0.08f, 1.0f - m_editorDragOrigX);
+                    m_editorDragOrigH = std::clamp(static_cast<float>(d["aimZoneH"].asDouble(1.00)), 0.08f, 1.0f - m_editorDragOrigY);
+                }
+                SetCapture(hwnd);
+                return 0;
+            }
+            return 0;
+        }
+        case WM_LBUTTONUP: {
+            if (!m_editorDragKind.empty()) {
+                ReleaseCapture();
+                std::string finishedKind = m_editorDragKind;
+                std::string finishedId = m_editorDragId;
+                bool moved = m_editorDragMoved;
+                m_editorDragKind.clear();
+                m_editorDragId.clear();
+                m_editorDragMoved = false;
+
+                if (!moved && (finishedKind == "drag_tap" || finishedKind == "drag_aim" || finishedKind == "drag_freelook")) {
+                    json::Object ev;
+                    ev["type"] = "ce_canvas_action";
+                    ev["action"] = "rebind";
+                    ev["target"] = finishedKind;
+                    ev["id"] = finishedId;
+                    if (m_webview && m_webview->IsReady()) {
+                        m_webview->PostJson(json::Value(std::move(ev)));
+                        SetForegroundWindow(m_overlayHwnd);
+                        m_webview->FocusWebView();
+                    }
+                }
+            }
+            return 0;
+        }
+        case WM_RBUTTONDOWN: {
+            int mx = GET_X_LPARAM(lParam);
+            int my = GET_Y_LPARAM(lParam);
+            float nx = 0.5f, ny = 0.5f;
+            mapCanvasToNorm(mx, my, nx, ny);
+            if (m_scriptEditingOpen) {
+                if (m_webview && m_webview->IsReady()) {
+                    json::Object ev;
+                    ev["type"] = "editor_viewport_rclick";
+                    ev["x"] = static_cast<double>(nx);
+                    ev["y"] = static_cast<double>(ny);
+                    m_webview->PostJson(json::Value(std::move(ev)));
+                    SetForegroundWindow(m_overlayHwnd);
+                    m_webview->FocusWebView();
+                }
+                return 0;
+            }
+            const EditorHitTarget* ht = hitTopTarget(mx, my, false);
+            if (ht && ht->kind.rfind("drag_", 0) == 0 && m_webview && m_webview->IsReady()) {
+                json::Object ev;
+                ev["type"] = "ce_canvas_action";
+                ev["action"] = "rclick_node";
+                ev["label"] = ht->label;
+                ev["x"] = static_cast<double>(ht->normX);
+                ev["y"] = static_cast<double>(ht->normY);
+                m_webview->PostJson(json::Value(std::move(ev)));
+            }
+            return 0;
+        }
     }
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
@@ -3021,9 +4182,7 @@ LRESULT AppWindow::HandleMainMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                         m_activeGameLabel = appLabel;
                         if (m_input) {
                             m_input->SetActiveForegroundPackage(pkg);
-                            if (IsFpsPackageOrLabel(pkg, appLabel)) {
-                                m_input->SetScheme("Standard");
-                            }
+                            m_input->SelectProfileForPackage(pkg);
                         }
                         UpdateDiscordPresence("Playing " + appLabel);
                         UpdateDetectedCategory();
@@ -3054,6 +4213,12 @@ LRESULT AppWindow::HandleMainMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                         std::string ser = parsed["serial"].asString();
                         if (!ser.empty()) {
                             FetchAppsAsync(ser, false);
+                            // Re-apply persisted device-side settings (size, density, pointer speed, etc.)
+                            // once per device connection so they survive app restarts / re-plugs.
+                            if (ser != m_deviceSettingsAppliedSerial) {
+                                m_deviceSettingsAppliedSerial = ser;
+                                ApplySettingsToDeviceAndStream(DefaultSettingsJson());
+                            }
                             if (m_settings["turnOffDeviceScreen"].asBool(false) && m_session) {
                                 m_session->SendSetDisplayPower(false);
                             }
@@ -3146,6 +4311,20 @@ LRESULT AppWindow::HandleViewportMessage(HWND hwnd, UINT msg, WPARAM wParam, LPA
         }
         case WM_LBUTTONDOWN:
         case WM_RBUTTONDOWN: {
+            if (m_controlsEditorOpen) {
+                if (msg == WM_RBUTTONDOWN && m_renderer && m_webview && m_webview->IsReady()) {
+                    float nx = 0.5f, ny = 0.5f;
+                    m_renderer->MapPointToVideo(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam), nx, ny);
+                    json::Object ev;
+                    ev["type"] = "editor_viewport_rclick";
+                    ev["x"] = static_cast<double>(nx);
+                    ev["y"] = static_cast<double>(ny);
+                    m_webview->PostJson(json::Value(std::move(ev)));
+                    SetForegroundWindow(m_overlayHwnd);
+                    m_webview->FocusWebView();
+                }
+                return 0;
+            }
             SetForegroundWindow(m_hwnd);
             SetFocus(m_hwnd);
             if (m_webview && m_webview->IsReady()) {
@@ -3159,16 +4338,19 @@ LRESULT AppWindow::HandleViewportMessage(HWND hwnd, UINT msg, WPARAM wParam, LPA
             return 0;
         }
         case WM_MBUTTONDOWN: {
+            if (m_controlsEditorOpen) return 0;
             SetForegroundWindow(m_hwnd);
             SetFocus(m_hwnd);
             if (m_input) m_input->OnMouseButtonDown(hwnd, GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam), VK_MBUTTON);
             return 0;
         }
         case WM_MBUTTONUP: {
+            if (m_controlsEditorOpen) return 0;
             if (m_input) m_input->OnMouseButtonUp(hwnd, GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam), VK_MBUTTON);
             return 0;
         }
         case WM_XBUTTONDOWN: {
+            if (m_controlsEditorOpen) return TRUE;
             SetForegroundWindow(m_hwnd);
             SetFocus(m_hwnd);
             UINT xbtn = (GET_XBUTTON_WPARAM(wParam) == XBUTTON1) ? VK_XBUTTON1 : VK_XBUTTON2;
@@ -3176,11 +4358,13 @@ LRESULT AppWindow::HandleViewportMessage(HWND hwnd, UINT msg, WPARAM wParam, LPA
             return TRUE;
         }
         case WM_XBUTTONUP: {
+            if (m_controlsEditorOpen) return TRUE;
             UINT xbtn = (GET_XBUTTON_WPARAM(wParam) == XBUTTON1) ? VK_XBUTTON1 : VK_XBUTTON2;
             if (m_input) m_input->OnMouseButtonUp(hwnd, GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam), xbtn);
             return TRUE;
         }
         case WM_MOUSEMOVE: {
+            if (m_controlsEditorOpen) return 0;
             if (m_input) {
                 m_input->OnMouseMove(hwnd, GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
             }
@@ -3188,12 +4372,14 @@ LRESULT AppWindow::HandleViewportMessage(HWND hwnd, UINT msg, WPARAM wParam, LPA
         }
         case WM_LBUTTONUP:
         case WM_RBUTTONUP: {
+            if (m_controlsEditorOpen) return 0;
             if (m_input) {
                 m_input->OnMouseUp(hwnd, GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam), msg == WM_RBUTTONUP);
             }
             return 0;
         }
         case WM_MOUSEWHEEL: {
+            if (m_controlsEditorOpen) return 0;
             POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
             ScreenToClient(hwnd, &pt);
             if (m_input) {

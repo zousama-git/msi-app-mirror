@@ -116,27 +116,26 @@ add_dependencies(MSIAppMirror sync_ui)
 # Build scrcpy-server DEX JAR from Java source if javac + Android SDK d8.jar are present
 find_program(JAVAC_EXE javac PATHS "C:/Program Files/Eclipse Adoptium/jdk-25.0.4.101-hotspot/bin")
 find_program(JAVA_EXE java PATHS "C:/Program Files/Eclipse Adoptium/jdk-25.0.4.101-hotspot/bin")
+find_program(JAR_EXE jar PATHS "C:/Program Files/Eclipse Adoptium/jdk-25.0.4.101-hotspot/bin")
 set(ANDROID_JAR "C:/Users/vezinduna/AppData/Local/Android/Sdk/platforms/android-34/android.jar")
 set(D8_JAR "C:/Users/vezinduna/AppData/Local/Android/Sdk/build-tools/36.0.0/lib/d8.jar")
 
-if(JAVAC_EXE AND JAVA_EXE AND EXISTS "${ANDROID_JAR}" AND EXISTS "${D8_JAR}")
+if(JAVAC_EXE AND JAVA_EXE AND JAR_EXE AND EXISTS "${ANDROID_JAR}" AND EXISTS "${D8_JAR}")
     set(SERVER_CLASSES_DIR "${CMAKE_CURRENT_BINARY_DIR}/server_classes")
+    set(SERVER_CLASSES_JAR "${CMAKE_CURRENT_BINARY_DIR}/server_classes.jar")
     set(SERVER_JAR_OUT "${CMAKE_CURRENT_BINARY_DIR}/scrcpy-server")
     add_custom_command(
         OUTPUT "${SERVER_JAR_OUT}"
+        COMMAND ${CMAKE_COMMAND} -E rm -rf "${SERVER_CLASSES_DIR}" "${SERVER_CLASSES_JAR}"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${SERVER_CLASSES_DIR}"
         COMMAND "${JAVAC_EXE}" --release 11 -cp "${ANDROID_JAR}" -d "${SERVER_CLASSES_DIR}"
             "${CMAKE_CURRENT_SOURCE_DIR}/server/src/com/genymobile/scrcpy/Server.java"
             "${CMAKE_CURRENT_SOURCE_DIR}/server/src/com/genymobile/scrcpy/AppListExporter.java"
+        COMMAND "${JAR_EXE}" --create --file "${SERVER_CLASSES_JAR}" -C "${SERVER_CLASSES_DIR}" .
         COMMAND "${JAVA_EXE}" -cp "${D8_JAR}" com.android.tools.r8.D8
             --lib "${ANDROID_JAR}"
             --output "${SERVER_JAR_OUT}.zip"
-            "${SERVER_CLASSES_DIR}/com/genymobile/scrcpy/Server.class"
-            "${SERVER_CLASSES_DIR}/com/genymobile/scrcpy/Server$1.class"
-            "${SERVER_CLASSES_DIR}/com/genymobile/scrcpy/Server$PointerSlot.class"
-            "${SERVER_CLASSES_DIR}/com/genymobile/scrcpy/Server$FakeContext.class"
-            "${SERVER_CLASSES_DIR}/com/genymobile/scrcpy/AppListExporter.class"
-            "${SERVER_CLASSES_DIR}/com/genymobile/scrcpy/AppListExporter$1Entry.class"
+            "${SERVER_CLASSES_JAR}"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SERVER_JAR_OUT}.zip" "${SERVER_JAR_OUT}"
         DEPENDS
             "${CMAKE_CURRENT_SOURCE_DIR}/server/src/com/genymobile/scrcpy/Server.java"

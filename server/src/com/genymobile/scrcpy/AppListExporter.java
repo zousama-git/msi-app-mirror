@@ -70,7 +70,10 @@ public final class AppListExporter {
                 Looper.prepareMainLooper();
             }
 
-            Context ctx = getSystemContext();
+            Context ctx = Server.getShellContext();
+            if (ctx == null) {
+                ctx = getSystemContext();
+            }
             if (ctx == null) {
                 System.err.println("Failed to obtain system context");
                 System.exit(2);
@@ -80,7 +83,23 @@ public final class AppListExporter {
             Intent intent = new Intent(Intent.ACTION_MAIN, null);
             intent.addCategory(Intent.CATEGORY_LAUNCHER);
 
-            List<ResolveInfo> activities = pm.queryIntentActivities(intent, 0);
+            List<ResolveInfo> activities = null;
+            try {
+                activities = pm.queryIntentActivities(intent, 0);
+            } catch (Throwable ignored) {
+            }
+            if (activities == null || activities.isEmpty()) {
+                try {
+                    Method qiau = pm.getClass().getMethod("queryIntentActivitiesAsUser", Intent.class, int.class, int.class);
+                    @SuppressWarnings("unchecked")
+                    List<ResolveInfo> alt = (List<ResolveInfo>) qiau.invoke(pm, intent, 0, 0);
+                    if (alt != null) activities = alt;
+                } catch (Throwable ignored) {
+                }
+            }
+            if (activities == null) {
+                activities = new ArrayList<>();
+            }
             Set<String> seenPackages = new HashSet<>();
 
             class Entry {

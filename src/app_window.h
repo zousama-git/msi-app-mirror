@@ -30,6 +30,7 @@ private:
 
     LRESULT HandleMainMessage(UINT msg, WPARAM wParam, LPARAM lParam);
     LRESULT HandleViewportMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
+    LRESULT HandleHudMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
     void UpdateLayout();
     void SyncOverlayBoundsAndRegion();
@@ -86,6 +87,41 @@ private:
     bool m_fixWindowSize{false};
     bool m_fullscreen{false};
     bool m_controlsEditorOpen{false};
+    bool m_scriptEditingOpen{false};
+    json::Value m_editorDraftJson;
+    std::string m_editorSelectedId;
+    std::string m_editorHoverNodeKey;
+    std::string m_editorHoverBtnKey;
+    bool m_hudTrackingLeave{false};
+    bool m_dragGhostActive{false};
+    std::string m_dragGhostKind;
+    float m_dragGhostNormX{0.5f};
+    float m_dragGhostNormY{0.5f};
+
+    struct EditorHitTarget {
+        std::string kind;
+        std::string id;
+        std::string ownerNodeKey;
+        std::string label;
+        float normX{0.5f};
+        float normY{0.5f};
+        RECT rc{};
+        RECT hoverRc{};
+    };
+    std::vector<EditorHitTarget> m_editorHitTargets;
+    RECT m_editorCanvasRect{};
+    double m_editorSubX{0.0};
+    double m_editorSubY{0.0};
+    double m_editorSubW{1.0};
+    double m_editorSubH{1.0};
+    std::string m_editorDragKind;
+    std::string m_editorDragId;
+    POINT m_editorDragStartPt{};
+    bool m_editorDragMoved{false};
+    float m_editorDragOrigX{0.0f};
+    float m_editorDragOrigY{0.0f};
+    float m_editorDragOrigW{0.0f};
+    float m_editorDragOrigH{0.0f};
     bool m_muted{false};
     int m_volume{80};
     bool m_airplaneMode{false};
@@ -112,6 +148,7 @@ private:
     bool m_appsLoading{false};
     ULONGLONG m_lastAdbVolumeTick{0};
     std::string m_lastPkgSignature;
+    std::string m_deviceSettingsAppliedSerial;
     bool m_pkgPollInFlight{false};
     bool m_batteryPollInFlight{false};
     bool m_lastVideoLandscape{false};

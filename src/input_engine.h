@@ -112,6 +112,9 @@ public:
     void SetGameControlsEnabled(bool enabled);
     bool IsGameControlsEnabled() const { return m_gameControlsEnabled.load(); }
     void SetScheme(const std::string& schemeName);
+    void SelectProfileForPackage(const std::string& pkg);
+    void ClearAllMacros();
+    bool ReplaceProfilesFromJson(const json::Value& profilesArr, const std::string& active);
     std::string GetScheme() const;
     std::string GetCategory() const;
     void SetCategory(const std::string& category);

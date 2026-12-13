@@ -2264,9 +2264,9 @@ body.msi-cursor * {
 .ce-canvas {
   flex: 1;
   position: relative;
-  background: rgba(0, 0, 0, 0.5);
-  pointer-events: auto;
-  overflow: visible;
+  background: transparent;
+  pointer-events: none;
+  overflow: hidden;
 }
 
 .ce-sidebar {
@@ -2789,7 +2789,6 @@ body.msi-cursor * {
   display: flex;
   flex-direction: column;
   align-items: center;
-  position: relative;
 }
 
 .ce-fire-node svg {

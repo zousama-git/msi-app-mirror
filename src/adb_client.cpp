@@ -161,9 +161,10 @@ bool AdbClient::RunCommand(const std::wstring& args, std::string& stdOut, DWORD 
 }
 
 std::vector<AdbDeviceInfo> AdbClient::ListDevices() {
-    std::vector<AdbDeviceInfo> result;
+    std::vector<AdbDeviceInfo> wired;
+    std::vector<AdbDeviceInfo> wireless;
     std::string out;
-    if (!RunCommand(L"devices -l", out, 15000)) return result;
+    if (!RunCommand(L"devices -l", out, 15000)) return wired;
 
     std::istringstream iss(out);
     std::string line;
@@ -175,11 +176,8 @@ std::vector<AdbDeviceInfo> AdbClient::ListDevices() {
         AdbDeviceInfo info;
         if (!(ls >> info.serial >> info.state)) continue;
 
-        // Target wired USB connections only (ignore wireless TCP/mDNS ADB serials)
-        if (info.serial.find(':') != std::string::npos ||
-            info.serial.find("_adb-tls-") != std::string::npos) {
-            continue;
-        }
+        bool isWireless = (info.serial.find(':') != std::string::npos ||
+                           info.serial.find("_adb-tls-") != std::string::npos);
 
         std::string token;
         while (ls >> token) {
@@ -189,9 +187,17 @@ std::vector<AdbDeviceInfo> AdbClient::ListDevices() {
             }
         }
         if (info.model.empty()) info.model = info.serial;
-        result.push_back(std::move(info));
+        if (isWireless) {
+            wireless.push_back(std::move(info));
+        } else {
+            wired.push_back(std::move(info));
+        }
     }
-    return result;
+    // Prefer wired USB connections first, while still supporting wireless ADB when used
+    for (auto& w : wireless) {
+        wired.push_back(std::move(w));
+    }
+    return wired;
 }
 
 bool AdbClient::ConnectWireless(const std::string& hostPort, std::string& outMessage) {
@@ -347,7 +353,8 @@ std::vector<AndroidAppInfo> AdbClient::FetchInstalledAppsWithIcons(
     if (serial.empty()) return apps;
     if (m_adbPath.empty() && !FindAdbExecutable()) return apps;
 
-    const std::string remoteJar = "/data/local/tmp/scrcpy-server.jar";
+    // Separate DEX path from scrcpy-server.jar so pushing during live mirroring never overwrites an mmap'd DEX
+    const std::string remoteJar = "/data/local/tmp/scrcpy-applist.jar";
     if (!serverJarPath.empty()) {
         PushFile(serial, serverJarPath, remoteJar);
     }
@@ -534,11 +541,18 @@ bool AdbClient::SetAirplaneMode(const std::string& serial, bool enabled) {
 bool AdbClient::SetRotationMode(const std::string& serial, const std::string& mode) {
     if (serial.empty()) return false;
     std::string out;
+    if (mode == "auto") {
+        return RunCommand(BuildSerialPrefix(serial) + L"shell settings put system accelerometer_rotation 1", out, 3000);
+    }
     RunCommand(BuildSerialPrefix(serial) + L"shell settings put system accelerometer_rotation 0", out, 3000);
-    if (mode == "portrait") {
+    if (mode == "portrait" || mode == "0") {
         return RunCommand(BuildSerialPrefix(serial) + L"shell settings put system user_rotation 0", out, 3000);
-    } else if (mode == "landscape") {
+    } else if (mode == "landscape" || mode == "90") {
         return RunCommand(BuildSerialPrefix(serial) + L"shell settings put system user_rotation 1", out, 3000);
+    } else if (mode == "180") {
+        return RunCommand(BuildSerialPrefix(serial) + L"shell settings put system user_rotation 2", out, 3000);
+    } else if (mode == "270") {
+        return RunCommand(BuildSerialPrefix(serial) + L"shell settings put system user_rotation 3", out, 3000);
     } else {
         std::string curOut;
         int cur = 0;

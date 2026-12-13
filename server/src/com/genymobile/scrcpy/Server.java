@@ -3,11 +3,15 @@ package com.genymobile.scrcpy;
 import android.content.AttributionSource;
 import android.content.Context;
 import android.content.ContextWrapper;
+import android.graphics.Point;
 import android.graphics.Rect;
+import android.hardware.display.DisplayManager;
+import android.hardware.display.VirtualDisplay;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
+import android.media.MediaCodecList;
 import android.media.MediaFormat;
 import android.media.MediaRecorder;
 import android.net.LocalServerSocket;
@@ -77,7 +81,7 @@ public final class Server {
 
     private static Context sShellContext = null;
 
-    private static final class FakeContext extends ContextWrapper {
+    static final class FakeContext extends ContextWrapper {
         FakeContext(Context base) {
             super(base);
         }
@@ -104,7 +108,7 @@ public final class Server {
         }
     }
 
-    private static synchronized Context getShellContext() {
+    static synchronized Context getShellContext() {
         if (sShellContext != null) return sShellContext;
         try {
             if (Looper.getMainLooper() == null) {
@@ -194,19 +198,44 @@ public final class Server {
     }
 
     private static void queryDisplayDimensions(int maxSize) {
+        boolean gotSize = false;
         try {
             Class<?> dmgClass = Class.forName("android.hardware.display.DisplayManagerGlobal");
             Object dmg = dmgClass.getMethod("getInstance").invoke(null);
             Object displayInfo = dmgClass.getMethod("getDisplayInfo", int.class).invoke(dmg, 0);
             if (displayInfo != null) {
-                int logicalW = displayInfo.getClass().getDeclaredField("logicalWidth").getInt(displayInfo);
-                int logicalH = displayInfo.getClass().getDeclaredField("logicalHeight").getInt(displayInfo);
+                int logicalW = displayInfo.getClass().getField("logicalWidth").getInt(displayInfo);
+                int logicalH = displayInfo.getClass().getField("logicalHeight").getInt(displayInfo);
                 if (logicalW > 0 && logicalH > 0) {
                     sDisplayWidth = logicalW;
                     sDisplayHeight = logicalH;
+                    gotSize = true;
                 }
             }
         } catch (Throwable ignored) {
+        }
+
+        if (!gotSize) {
+            try {
+                Class<?> smClass = Class.forName("android.os.ServiceManager");
+                IBinder wmBinder = (IBinder) smClass.getMethod("getService", String.class).invoke(null, "window");
+                Class<?> wmStub = Class.forName("android.view.IWindowManager$Stub");
+                Object wm = wmStub.getMethod("asInterface", IBinder.class).invoke(null, wmBinder);
+                Point pt = new Point();
+                wm.getClass().getMethod("getBaseDisplaySize", int.class, Point.class).invoke(wm, 0, pt);
+                int rot = 0;
+                try {
+                    rot = (Integer) wm.getClass().getMethod("getDefaultDisplayRotation").invoke(wm);
+                } catch (NoSuchMethodException e) {
+                    rot = (Integer) wm.getClass().getMethod("getRotation").invoke(wm);
+                }
+                if (pt.x > 0 && pt.y > 0) {
+                    boolean swapped = (rot == 1 || rot == 3);
+                    sDisplayWidth = swapped ? pt.y : pt.x;
+                    sDisplayHeight = swapped ? pt.x : pt.y;
+                }
+            } catch (Throwable ignored) {
+            }
         }
 
         int w = sDisplayWidth;
@@ -315,14 +344,23 @@ public final class Server {
         }
     }
 
-    private static Object createVirtualDisplayFallback(Surface surface) {
+    private static VirtualDisplay createVirtualDisplayMirror(Surface surface) {
         try {
-            Class<?> dmgClass = Class.forName("android.hardware.display.DisplayManagerGlobal");
-            Object dmg = dmgClass.getMethod("getInstance").invoke(null);
-            for (Method m : dmgClass.getMethods()) {
-                if ("createVirtualDisplayWrapper".equals(m.getName()) || "createVirtualDisplay".equals(m.getName())) {
-                    // Best-effort fallback on Android 14+ restricted builds
-                    break;
+            Method createVd = DisplayManager.class.getMethod(
+                    "createVirtualDisplay", String.class, int.class, int.class, int.class, Surface.class);
+            Object vd = createVd.invoke(null, "msimirror", sVideoWidth, sVideoHeight, 0, surface);
+            if (vd instanceof VirtualDisplay) {
+                return (VirtualDisplay) vd;
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            Context ctx = getShellContext();
+            if (ctx != null) {
+                DisplayManager dm = (DisplayManager) ctx.getSystemService(Context.DISPLAY_SERVICE);
+                if (dm != null) {
+                    // VIRTUAL_DISPLAY_FLAG_PUBLIC (1) | VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR (16)
+                    return dm.createVirtualDisplay("msimirror", sVideoWidth, sVideoHeight, 160, surface, 1 | 16);
                 }
             }
         } catch (Throwable ignored) {
@@ -401,40 +439,87 @@ public final class Server {
             MediaCodec codec = null;
             Surface inputSurface = null;
             IBinder displayBinder = null;
+            VirtualDisplay virtualDisplay = null;
 
             int baseMaxSize = sMaxSize;
+            // Option levels: 0 = full low-latency set, 1 = no vendor-specific keys,
+            // 2 = bare minimum (16px aligned + capped bitrate), 3 = scan all AVC encoders via MediaCodecList.
+            outer:
             for (int fb : fallbackSizes) {
                 if (fb > 0 && baseMaxSize > 0 && fb >= baseMaxSize) continue;
                 int tryMaxSize = (fb == 0) ? baseMaxSize : fb;
                 queryDisplayDimensions(tryMaxSize);
-                try {
-                    MediaFormat format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, sVideoWidth, sVideoHeight);
-                    format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
-                    format.setInteger(MediaFormat.KEY_BIT_RATE, bitRate);
-                    format.setInteger(MediaFormat.KEY_FRAME_RATE, maxFps > 0 ? maxFps : 60);
-                    format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
-                    format.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000L);
-                    if (Build.VERSION.SDK_INT >= 29 && maxFps > 0) {
-                        format.setFloat("max-fps-to-encoder", (float) maxFps);
+                for (int level = 0; level <= 3; level++) {
+                    int encW = sVideoWidth;
+                    int encH = sVideoHeight;
+                    int encBitRate = bitRate;
+                    if (level >= 2) {
+                        encW = Math.max(16, encW & ~15);
+                        encH = Math.max(16, encH & ~15);
+                        encBitRate = Math.min(bitRate, 8_000_000);
                     }
-                    if (Build.VERSION.SDK_INT >= 30) {
-                        format.setInteger("low-latency", 1);
+                    String[] candidateNames = null;
+                    if (level == 3) {
+                        try {
+                            MediaCodecInfo[] infos = new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos();
+                            java.util.List<String> names = new java.util.ArrayList<>();
+                            for (MediaCodecInfo ci : infos) {
+                                if (!ci.isEncoder()) continue;
+                                for (String t : ci.getSupportedTypes()) {
+                                    if (MediaFormat.MIMETYPE_VIDEO_AVC.equalsIgnoreCase(t)) {
+                                        names.add(ci.getName());
+                                        break;
+                                    }
+                                }
+                            }
+                            candidateNames = names.toArray(new String[0]);
+                        } catch (Throwable ignored) {
+                            candidateNames = new String[0];
+                        }
+                    } else {
+                        candidateNames = new String[]{null};
                     }
 
-                    codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
-                    codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
-                    inputSurface = codec.createInputSurface();
-                    codec.start();
-                    break;
-                } catch (Throwable t) {
-                    System.err.println("scrcpy-encoder init failed at " + sVideoWidth + "x" + sVideoHeight + ": " + t);
-                    if (codec != null) {
-                        try { codec.release(); } catch (Throwable ignored) {}
-                        codec = null;
-                    }
-                    if (inputSurface != null) {
-                        try { inputSurface.release(); } catch (Throwable ignored) {}
-                        inputSurface = null;
+                    for (String codecName : candidateNames) {
+                        try {
+                            MediaFormat format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, encW, encH);
+                            format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
+                            format.setInteger(MediaFormat.KEY_BIT_RATE, encBitRate);
+                            format.setInteger(MediaFormat.KEY_FRAME_RATE, maxFps > 0 ? Math.min(maxFps, level >= 2 ? 60 : maxFps) : 60);
+                            format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
+                            if (level == 0) {
+                                format.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000L);
+                                if (Build.VERSION.SDK_INT >= 29 && maxFps > 0) {
+                                    format.setFloat("max-fps-to-encoder", (float) maxFps);
+                                }
+                                if (Build.VERSION.SDK_INT >= 30) {
+                                    format.setInteger("low-latency", 1);
+                                }
+                            } else if (level == 1) {
+                                format.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000L);
+                            }
+
+                            codec = (codecName == null)
+                                    ? MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+                                    : MediaCodec.createByCodecName(codecName);
+                            codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                            inputSurface = codec.createInputSurface();
+                            codec.start();
+                            sVideoWidth = encW;
+                            sVideoHeight = encH;
+                            break outer;
+                        } catch (Throwable t) {
+                            System.err.println("scrcpy-encoder init failed (level " + level +
+                                    (codecName != null ? " " + codecName : "") + ") at " + encW + "x" + encH + ": " + t);
+                            if (codec != null) {
+                                try { codec.release(); } catch (Throwable ignored) {}
+                                codec = null;
+                            }
+                            if (inputSurface != null) {
+                                try { inputSurface.release(); } catch (Throwable ignored) {}
+                                inputSurface = null;
+                            }
+                        }
                     }
                 }
             }
@@ -443,11 +528,19 @@ public final class Server {
                 throw new IllegalStateException("Failed to initialize any H.264 encoder");
             }
 
-            try {
-                displayBinder = createDisplaySurfaceBinder();
-                attachSurfaceToDisplay(displayBinder, inputSurface);
-            } catch (Throwable t) {
-                createVirtualDisplayFallback(inputSurface);
+            // On Android 14+ (API 34+), prefer DisplayManager.createVirtualDisplay first since SurfaceControl /
+            // DisplayControl is restricted on modern Samsung One UI, Pixel, and HyperOS builds.
+            if (Build.VERSION.SDK_INT >= 34) {
+                virtualDisplay = createVirtualDisplayMirror(inputSurface);
+            }
+            if (virtualDisplay == null) {
+                try {
+                    displayBinder = createDisplaySurfaceBinder();
+                    attachSurfaceToDisplay(displayBinder, inputSurface);
+                } catch (Throwable t) {
+                    displayBinder = null;
+                    virtualDisplay = createVirtualDisplayMirror(inputSurface);
+                }
             }
 
             sActiveCodec = codec;
@@ -500,6 +593,9 @@ public final class Server {
                 sActiveCodec = null;
                 try { codec.stop(); } catch (Throwable ignored) {}
                 try { codec.release(); } catch (Throwable ignored) {}
+                if (virtualDisplay != null) {
+                    try { virtualDisplay.release(); } catch (Throwable ignored) {}
+                }
                 try { inputSurface.release(); } catch (Throwable ignored) {}
                 destroyDisplaySurfaceBinder(displayBinder);
             }
@@ -528,15 +624,49 @@ public final class Server {
 
     private static Object sInputManager;
     private static Method sInjectInputEvent;
+    private static Method sSetDisplayId;
+    private static boolean sSetDisplayIdChecked = false;
 
     private static void injectEvent(InputEvent event) {
         try {
-            if (sInputManager == null) {
-                Class<?> imClass = Class.forName("android.hardware.input.InputManager");
-                sInputManager = imClass.getMethod("getInstance").invoke(null);
-                sInjectInputEvent = imClass.getMethod("injectInputEvent", InputEvent.class, int.class);
+            if (!sSetDisplayIdChecked) {
+                sSetDisplayIdChecked = true;
+                try {
+                    sSetDisplayId = InputEvent.class.getMethod("setDisplayId", int.class);
+                } catch (Throwable ignored) {}
             }
-            sInjectInputEvent.invoke(sInputManager, event, 0 /* INJECT_INPUT_EVENT_MODE_ASYNC */);
+            if (sSetDisplayId != null) {
+                try { sSetDisplayId.invoke(event, 0); } catch (Throwable ignored) {}
+            }
+            if (sInputManager == null || sInjectInputEvent == null) {
+                // Android 14+ moved getInstance() to InputManagerGlobal
+                try {
+                    Class<?> imgClass = Class.forName("android.hardware.input.InputManagerGlobal");
+                    sInputManager = imgClass.getMethod("getInstance").invoke(null);
+                    sInjectInputEvent = imgClass.getMethod("injectInputEvent", InputEvent.class, int.class);
+                } catch (Throwable ignored) {
+                }
+                if (sInputManager == null || sInjectInputEvent == null) {
+                    try {
+                        Class<?> imClass = Class.forName("android.hardware.input.InputManager");
+                        sInputManager = imClass.getMethod("getInstance").invoke(null);
+                        sInjectInputEvent = imClass.getMethod("injectInputEvent", InputEvent.class, int.class);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (sInputManager == null || sInjectInputEvent == null) {
+                    Context ctx = getShellContext();
+                    if (ctx != null) {
+                        sInputManager = ctx.getSystemService(Context.INPUT_SERVICE);
+                        if (sInputManager != null) {
+                            sInjectInputEvent = sInputManager.getClass().getMethod("injectInputEvent", InputEvent.class, int.class);
+                        }
+                    }
+                }
+            }
+            if (sInputManager != null && sInjectInputEvent != null) {
+                sInjectInputEvent.invoke(sInputManager, event, 0 /* INJECT_INPUT_EVENT_MODE_ASYNC */);
+            }
         } catch (Throwable ignored) {
         }
     }

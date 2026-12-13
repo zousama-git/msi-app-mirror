@@ -114,15 +114,14 @@
     const rects = [];
     if (!modalFull) {
       document.querySelectorAll("[data-hit-region]").forEach((el) => {
-        if (!el.classList.contains("hidden")) {
+        if (!el.classList.contains("hidden") && !el.closest(".hidden")) {
           const r = el.getBoundingClientRect();
           if (r.width > 0 && r.height > 0) {
-            const pad = 4;
             rects.push({
-              x: Math.max(0, r.left - pad),
-              y: Math.max(0, r.top - pad),
-              w: r.width + pad * 2,
-              h: r.height + pad * 2,
+              x: Math.max(0, Math.round(r.left)),
+              y: Math.max(0, Math.round(r.top)),
+              w: Math.round(r.width),
+              h: Math.round(r.height),
             });
           }
         }
@@ -808,7 +807,10 @@
     $("setGpuName").textContent = state.gpuName || "Direct3D 11";
 
     if (!$("modalSettingsBackdrop").classList.contains("hidden")) {
-      syncSettingsToUi();
+      const curSettingsJson = JSON.stringify(state.settings || {});
+      if (curSettingsJson !== state._lastSyncedSettingsJson) {
+        syncSettingsToUi();
+      }
     }
 
     layoutSidebarOverflow();
@@ -960,6 +962,7 @@
   let editorDraft = null;
   let editorSelectedTapId = null;
   let activeScriptTapId = null;
+  let lastRightClickedControl = null;
   let listeningBindHandler = null;
 
   const cloneBindings = (src) => JSON.parse(JSON.stringify(src || state.bindings || {}));
@@ -986,8 +989,8 @@
   const clientToNorm = (clientX, clientY) => {
     const evp = getEditorVp();
     return {
-      x: Math.max(0.03, Math.min(0.97, +((clientX - evp.clientLeft) / evp.w).toFixed(4))),
-      y: Math.max(0.03, Math.min(0.97, +((clientY - evp.clientTop) / evp.h).toFixed(4))),
+      x: Math.max(0.005, Math.min(0.995, +((clientX - evp.clientLeft) / evp.w).toFixed(4))),
+      y: Math.max(0.005, Math.min(0.995, +((clientY - evp.clientTop) / evp.h).toFixed(4))),
     };
   };
 
@@ -1180,293 +1183,184 @@
     }
 
     const canvas = $("controlsEditorCanvas");
-    canvas.innerHTML = "";
-    const evp = getEditorVp();
-
-    // Subtle viewport outline so keys clearly hug the phone screen
-    const vpBox = document.createElement("div");
-    vpBox.style.cssText = `position:absolute;left:${Math.round(evp.x)}px;top:${Math.round(evp.y)}px;width:${Math.round(evp.w)}px;height:${Math.round(evp.h)}px;border:1px dashed rgba(229,37,58,0.45);pointer-events:none;`;
-    canvas.appendChild(vpBox);
-
-    // 1. D-Pad node
-    if (editorDraft.dpadEnabled) {
-      const node = document.createElement("div");
-      node.className = "ce-node";
-      node.setAttribute("data-hit-region", "");
-      node.style.left = `${Math.round(evp.x + (editorDraft.dpadX ?? 0.18) * evp.w)}px`;
-      node.style.top = `${Math.round(evp.y + (editorDraft.dpadY ?? 0.74) * evp.h)}px`;
-      node.innerHTML = `
-        <div class="ce-dpad-ring">
-          <div class="ce-dpad-cap ce-dpad-w">W</div>
-          <div class="ce-dpad-cap ce-dpad-s">S</div>
-          <div class="ce-dpad-cap ce-dpad-a">A</div>
-          <div class="ce-dpad-cap ce-dpad-d">D</div>
-        </div>
-        <button class="ce-node-del" title="Delete">&times;</button>
-      `;
-      node.querySelector(".ce-node-del").addEventListener("click", (e) => {
-        e.stopPropagation();
-        editorDraft.dpadEnabled = false;
-        renderControlsEditor();
-      });
-      makeDraggableNode(node, (nx, ny) => { editorDraft.dpadX = nx; editorDraft.dpadY = ny; });
-      canvas.appendChild(node);
-    }
-
-    // 2. Aim, pan and shoot node (+ inline X / Y steppers + Gear drawer trigger)
-    const aim = editorDraft.aim;
-    if (aim && aim.enabled) {
-      const node = document.createElement("div");
-      node.className = "ce-node";
-      node.setAttribute("data-hit-region", "");
-      node.style.left = `${Math.round(evp.x + (aim.x ?? 0.65) * evp.w)}px`;
-      node.style.top = `${Math.round(evp.y + (aim.y ?? 0.50) * evp.h)}px`;
-      node.innerHTML = `
-        <div class="ce-aim-wrap">
-          <div class="ce-aim-stepper">
-            <button type="button" data-ax="x" data-dir="1">&#9650;</button>
-            <span>X ${Number(aim.sensX ?? 1.30).toFixed(2)}</span>
-            <button type="button" data-ax="x" data-dir="-1">&#9660;</button>
-          </div>
-          <div class="ce-aim-core">
-            <div class="ce-key-pill" data-bind-aim="1">${aim.startStopLabel || "F1"}</div>
-            <button type="button" class="ce-aim-gear" title="Aim, pan and shoot settings">
-              <svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-            </button>
-          </div>
-          <div class="ce-aim-stepper">
-            <button type="button" data-ax="y" data-dir="1">&#9650;</button>
-            <span>${Number(aim.sensY ?? 1.70).toFixed(2)} Y</span>
-            <button type="button" data-ax="y" data-dir="-1">&#9660;</button>
-          </div>
-        </div>
-      `;
-      node.querySelectorAll("[data-ax]").forEach((btn) => {
-        btn.addEventListener("click", (e) => {
-          e.stopPropagation();
-          const dir = parseInt(btn.dataset.dir, 10);
-          if (btn.dataset.ax === "x") aim.sensX = Math.max(0.10, Math.min(10.0, +(aim.sensX + dir * 0.05).toFixed(2)));
-          else aim.sensY = Math.max(0.10, Math.min(10.0, +(aim.sensY + dir * 0.05).toFixed(2)));
-          syncAimDrawerFields();
-          renderControlsEditor();
-        });
-      });
-      node.querySelector(".ce-aim-gear").addEventListener("click", (e) => {
-        e.stopPropagation();
-        $("scriptSettingsDrawer").classList.add("hidden");
-        $("aimSettingsDrawer").classList.remove("hidden");
-        syncAimDrawerFields();
-      });
-      makeDraggableNode(
-        node,
-        (nx, ny) => { aim.x = nx; aim.y = ny; },
-        () => captureKeyOrMouse("Press key/mouse for Start/Stop Aim", (vk, lbl) => {
-          aim.startStopVk = vk;
-          aim.startStopLabel = lbl;
-          syncAimDrawerFields();
-          renderControlsEditor();
-        })
-      );
-      canvas.appendChild(node);
-
-      // Draggable & Resizable Aim Zone box (defaults to exact right half: x=0.50, y=0.00, w=0.50, h=1.00)
-      let azX = Math.max(0, Math.min(0.92, editorDraft.aimZoneX ?? 0.50));
-      let azY = Math.max(0, Math.min(0.92, editorDraft.aimZoneY ?? 0.00));
-      let azW = Math.max(0.08, Math.min(1.0 - azX, editorDraft.aimZoneW ?? 0.50));
-      let azH = Math.max(0.08, Math.min(1.0 - azY, editorDraft.aimZoneH ?? 1.00));
-      const aimBox = document.createElement("div");
-      aimBox.className = "ce-aim-zone-box";
-      const syncBoxDom = () => {
-        aimBox.style.left = `${Math.round(evp.x + azX * evp.w)}px`;
-        aimBox.style.top = `${Math.round(evp.y + azY * evp.h)}px`;
-        aimBox.style.width = `${Math.max(20, Math.round(azW * evp.w))}px`;
-        aimBox.style.height = `${Math.max(20, Math.round(azH * evp.h))}px`;
-      };
-      syncBoxDom();
-      aimBox.innerHTML = `
-        <span class="ce-aim-zone-lbl" data-hit-region>Aim Zone</span>
-        <div class="ce-az-handle ce-az-nw" data-h="nw" data-hit-region></div>
-        <div class="ce-az-handle ce-az-n" data-h="n" data-hit-region></div>
-        <div class="ce-az-handle ce-az-ne" data-h="ne" data-hit-region></div>
-        <div class="ce-az-handle ce-az-e" data-h="e" data-hit-region></div>
-        <div class="ce-az-handle ce-az-se" data-h="se" data-hit-region></div>
-        <div class="ce-az-handle ce-az-s" data-h="s" data-hit-region></div>
-        <div class="ce-az-handle ce-az-sw" data-h="sw" data-hit-region></div>
-        <div class="ce-az-handle ce-az-w" data-h="w" data-hit-region></div>
-      `;
-      aimBox.addEventListener("mousedown", (e) => {
-        if (e.button !== 0) return;
-        e.stopPropagation();
-        const handle = e.target.getAttribute("data-h");
-        const startX = e.clientX;
-        const startY = e.clientY;
-        const origX = azX, origY = azY, origW = azW, origH = azH;
-        const onMove = (me) => {
-          const dx = (me.clientX - startX) / Math.max(1, evp.w);
-          const dy = (me.clientY - startY) / Math.max(1, evp.h);
-          if (!handle) {
-            azX = Math.max(0, Math.min(1.0 - origW, +(origX + dx).toFixed(4)));
-            azY = Math.max(0, Math.min(1.0 - origH, +(origY + dy).toFixed(4)));
-          } else {
-            let nx = origX, ny = origY, nw = origW, nh = origH;
-            if (handle.includes("w")) {
-              const rx = Math.max(0, Math.min(origX + origW - 0.08, origX + dx));
-              nw = origW + (origX - rx);
-              nx = rx;
-            }
-            if (handle.includes("e")) {
-              nw = Math.max(0.08, Math.min(1.0 - nx, origW + dx));
-            }
-            if (handle.includes("n")) {
-              const ry = Math.max(0, Math.min(origY + origH - 0.08, origY + dy));
-              nh = origH + (origY - ry);
-              ny = ry;
-            }
-            if (handle.includes("s")) {
-              nh = Math.max(0.08, Math.min(1.0 - ny, origH + dy));
-            }
-            azX = +nx.toFixed(4);
-            azY = +ny.toFixed(4);
-            azW = +nw.toFixed(4);
-            azH = +nh.toFixed(4);
-          }
-          editorDraft.aimZoneX = azX;
-          editorDraft.aimZoneY = azY;
-          editorDraft.aimZoneW = azW;
-          editorDraft.aimZoneH = azH;
-          syncBoxDom();
-        };
-        const onUp = () => {
-          window.removeEventListener("mousemove", onMove);
-          window.removeEventListener("mouseup", onUp);
-          syncHitRegions();
-        };
-        window.addEventListener("mousemove", onMove);
-        window.addEventListener("mouseup", onUp);
-      });
-      canvas.appendChild(aimBox);
-
-      // Fire with left click draggable mouse icon
-      if (aim.fireEnabled !== false) {
-        const fNode = document.createElement("div");
-        fNode.className = "ce-node ce-fire-node";
-        fNode.setAttribute("data-hit-region", "");
-        fNode.style.left = `${Math.round(evp.x + (aim.fireX ?? 0.74) * evp.w)}px`;
-        fNode.style.top = `${Math.round(evp.y + (aim.fireY ?? 0.72) * evp.h)}px`;
-        fNode.innerHTML = `
-          <svg viewBox="0 0 28 36">
-            <rect x="3" y="2" width="22" height="32" rx="11" fill="#18191C" stroke="#E8EAEF" stroke-width="1.8"/>
-            <path d="M14 2v12H3V13A11 11 0 0 1 14 2z" fill="#E5253A"/>
-            <line x1="14" y1="2" x2="14" y2="15" stroke="#E8EAEF" stroke-width="1.5"/>
-            <line x1="3" y1="15" x2="25" y2="15" stroke="#E8EAEF" stroke-width="1.5"/>
-          </svg>
-          <button class="ce-node-del" title="Disable Fire with left click">&times;</button>
-        `;
-        fNode.querySelector(".ce-node-del").addEventListener("click", (e) => {
-          e.stopPropagation();
-          aim.fireEnabled = false;
-          syncAimDrawerFields();
-          renderControlsEditor();
-        });
-        makeDraggableNode(fNode, (nx, ny) => { aim.fireX = nx; aim.fireY = ny; });
-        canvas.appendChild(fNode);
-      }
-
-      // Free look draggable eye node
-      if (aim.lookAroundEnabled) {
-        const flNode = document.createElement("div");
-        flNode.className = "ce-node";
-        flNode.setAttribute("data-hit-region", "");
-        flNode.style.left = `${Math.round(evp.x + (aim.freeLookX ?? 0.78) * evp.w)}px`;
-        flNode.style.top = `${Math.round(evp.y + (aim.freeLookY ?? 0.25) * evp.h)}px`;
-        flNode.innerHTML = `
-          <div style="display:flex;flex-direction:column;align-items:center;gap:3px;">
-            <svg width="28" height="18" viewBox="0 0 36 22"><path d="M2 11s6-8 16-8 16 8 16 8-6 8-16 8-16-8-16-8z" stroke="#FFFFFF" stroke-width="2" fill="rgba(24,25,28,0.8)"/><circle cx="18" cy="11" r="4" fill="#E5253A"/></svg>
-            <div class="ce-key-pill">${aim.freeLookLabel || "Alt"}</div>
-          </div>
-          <button class="ce-node-del" title="Remove Free look">&times;</button>
-        `;
-        flNode.querySelector(".ce-node-del").addEventListener("click", (e) => {
-          e.stopPropagation();
-          aim.lookAroundEnabled = false;
-          syncAimDrawerFields();
-          renderControlsEditor();
-        });
-        makeDraggableNode(
-          flNode,
-          (nx, ny) => { aim.freeLookX = nx; aim.freeLookY = ny; },
-          () => captureKeyOrMouse("Press key/mouse for Free look", (vk, lbl) => {
-            aim.freeLookVk = vk;
-            aim.freeLookLabel = lbl;
-            syncAimDrawerFields();
-            renderControlsEditor();
-          })
-        );
-        canvas.appendChild(flNode);
-      }
-    }
-
-    // 3. Tap spot / Repeated tap / Script nodes
-    (editorDraft.taps || []).forEach((t) => {
-      const node = document.createElement("div");
-      node.className = `ce-node ${editorSelectedTapId === t.id ? "selected" : ""}`;
-      node.setAttribute("data-hit-region", "");
-      node.style.left = `${Math.round(evp.x + (t.x ?? 0.5) * evp.w)}px`;
-      node.style.top = `${Math.round(evp.y + (t.y ?? 0.5) * evp.h)}px`;
-
-      const pillHtml = t.kind === "script"
-        ? `<div class="ce-script-pill"><span class="ce-script-icon"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5M9 3.5L7 12.5"/></svg></span><span>${t.label || "?"}</span></div>`
-        : `<div class="ce-key-pill">${t.label || "?"}</div>`;
-      if (t.kind === "repeat") {
-        node.innerHTML = `<div class="ce-node-repeat-ring">${pillHtml}</div><button class="ce-node-del">&times;</button>`;
-      } else if (t.kind === "script") {
-        node.innerHTML = `<div style="position:relative;">${pillHtml}<button type="button" class="ce-script-badge" title="Script settings"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button></div><button class="ce-node-del">&times;</button>`;
-      } else {
-        node.innerHTML = `${pillHtml}<button class="ce-node-del">&times;</button>`;
-      }
-
-      node.querySelector(".ce-node-del").addEventListener("click", (e) => {
-        e.stopPropagation();
-        editorDraft.taps = (editorDraft.taps || []).filter((x) => x.id !== t.id);
-        if (activeScriptTapId === t.id) {
-          activeScriptTapId = null;
-          $("scriptSettingsDrawer").classList.add("hidden");
-        }
-        renderControlsEditor();
-      });
-
-      const sBadge = node.querySelector(".ce-script-badge");
-      if (sBadge) {
-        sBadge.addEventListener("click", (e) => {
-          e.stopPropagation();
-          openScriptSettingsDrawer(t);
-        });
-      }
-
-      makeDraggableNode(
-        node,
-        (nx, ny) => {
-          t.x = nx;
-          t.y = ny;
-          if (activeScriptTapId === t.id && !$("scriptSettingsDrawer").classList.contains("hidden")) {
-            $("scriptPropX").value = Number(nx).toFixed(2);
-            $("scriptPropY").value = Number(ny).toFixed(2);
-          }
-        },
-        () => {
-          editorSelectedTapId = t.id;
-          renderControlsEditor();
-          captureKeyOrMouse(`Press key or mouse button to bind ${t.kind}`, (vk, lbl) => {
-            t.vk = vk;
-            t.label = lbl;
-            if (activeScriptTapId === t.id) $("scriptBindKey").value = lbl;
-            renderControlsEditor();
-          });
-        }
-      );
-      canvas.appendChild(node);
+    if (canvas) canvas.innerHTML = "";
+    postToNative({
+      type: "sync_editor_canvas",
+      draft: editorDraft,
+      selectedId: editorSelectedTapId || "",
+      scriptEditing: isScriptEditing(),
     });
     syncHitRegions();
+  }
+
+  // Script editing: ALL controls are hidden so the live game HUD is clear; right-clicking uses the
+  // value (X Y coordinates) of the right-clicked control (if one is at that spot) or exact screen spot.
+  function isScriptEditing() {
+    const d = $("scriptSettingsDrawer");
+    return !!(state.controlsEditorOpen && activeScriptTapId && d && !d.classList.contains("hidden"));
+  }
+
+  const commitEditorDraftSilent = () => {
+    if (!editorDraft) return;
+    const nextCat = (editorDraft.aim && editorDraft.aim.enabled)
+      ? "fps"
+      : (editorDraft.category || state.activeCategory || "general");
+    editorDraft.category = nextCat;
+    state.bindings = cloneBindings(editorDraft);
+    postToNative({
+      type: "set_game_controls",
+      category: nextCat,
+      sensX: editorDraft.aim ? editorDraft.aim.sensX : 1.30,
+      sensY: editorDraft.aim ? editorDraft.aim.sensY : 1.70,
+      bindings: editorDraft,
+    });
+  };
+
+  const collectDraftControlCoords = (excludeId) => {
+    const items = [];
+    if (!editorDraft) return items;
+    if (lastRightClickedControl) {
+      items.push({
+        label: `Right-clicked: ${lastRightClickedControl.label}`,
+        x: lastRightClickedControl.x,
+        y: lastRightClickedControl.y,
+        isRecent: true,
+      });
+    }
+    if (editorDraft.dpadEnabled) {
+      items.push({ label: "D-pad (W/A/S/D)", x: editorDraft.dpadX ?? 0.18, y: editorDraft.dpadY ?? 0.74 });
+    }
+    const a = editorDraft.aim;
+    if (a && a.enabled) {
+      items.push({ label: `Aim (${a.startStopLabel || "F1"})`, x: a.x ?? 0.65, y: a.y ?? 0.50 });
+      if (a.fireEnabled !== false) {
+        items.push({ label: "Fire (Left click)", x: a.fireX ?? 0.74, y: a.fireY ?? 0.72 });
+      }
+      if (a.lookAroundEnabled && (a.freeLookX ?? -1) >= 0 && (a.freeLookY ?? -1) >= 0) {
+        items.push({ label: `Free look (${a.freeLookLabel || "Alt"})`, x: a.freeLookX, y: a.freeLookY });
+      }
+    }
+    (editorDraft.taps || []).forEach((o) => {
+      if (o.id === excludeId) return;
+      items.push({ label: `${o.label || "?"} (${o.kind})`, x: o.x ?? 0.50, y: o.y ?? 0.50 });
+    });
+    return items;
+  };
+
+  const populateScriptUseControlSelect = () => {
+    const sel = $("scriptUseControlSelect");
+    if (!sel) return;
+    sel.innerHTML = "";
+    const defOpt = document.createElement("option");
+    defOpt.value = "";
+    defOpt.textContent = "+ Use existing control value...";
+    sel.appendChild(defOpt);
+    collectDraftControlCoords(activeScriptTapId).forEach((c) => {
+      const opt = document.createElement("option");
+      const cx = (c.x * 100).toFixed(2);
+      const cy = (c.y * 100).toFixed(2);
+      opt.value = `${c.x},${c.y}`;
+      opt.dataset.label = c.label;
+      opt.textContent = `${c.label}  —  ${cx} ${cy}`;
+      sel.appendChild(opt);
+    });
+  };
+
+  const insertCoordIntoActiveScript = (normX, normY, sourceLabel) => {
+    const t = editorDraft && (editorDraft.taps || []).find((x) => x.id === activeScriptTapId);
+    if (!t) return;
+    const coordStr = `${(normX * 100).toFixed(2)} ${(normY * 100).toFixed(2)}`;
+    const ta = $("scriptEditorText");
+    const val = ta.value || "";
+    const start = typeof ta.selectionStart === "number" ? ta.selectionStart : val.length;
+    const end = typeof ta.selectionEnd === "number" ? ta.selectionEnd : val.length;
+    const before = val.slice(0, start);
+    const after = val.slice(end);
+    const lineStart = before.lastIndexOf("\n") + 1;
+    const curLineBefore = before.slice(lineStart);
+
+    let insertText = "";
+    if (/^\s*(tap|swipe)(?:\s+[\d.]+){0,3}\s*$/i.test(curLineBefore)) {
+      const needsSpace = curLineBefore.length > 0 && !/\s$/.test(curLineBefore);
+      insertText = `${needsSpace ? " " : ""}${coordStr}`;
+    } else {
+      const cmd = `tap ${coordStr}`;
+      const prefix = before.length > 0 && !before.endsWith("\n") ? "\n" : "";
+      const suffix = after.length > 0 && !after.startsWith("\n") ? "\n" : "";
+      insertText = `${prefix}${cmd}${suffix}`;
+    }
+
+    ta.value = before + insertText + after;
+    const caret = before.length + insertText.length;
+    ta.focus();
+    ta.setSelectionRange(caret, caret);
+    t.scriptText = ta.value;
+    commitEditorDraftSilent();
+    showToast(sourceLabel ? `Used ${sourceLabel}: ${coordStr}` : `Inserted: tap ${coordStr}`);
+  };
+
+  const handleScriptRightClickNorm = (normX, normY) => {
+    if (!isScriptEditing()) return;
+    let pickX = Math.max(0.005, Math.min(0.995, normX));
+    let pickY = Math.max(0.005, Math.min(0.995, normY));
+    let hitLabel = "";
+    let bestD = 0.024; // Tight button hit radius: snaps to a hidden control if right-clicked directly on it
+    collectDraftControlCoords(activeScriptTapId).forEach((c) => {
+      if (c.isRecent) return;
+      const d = Math.hypot(c.x - pickX, c.y - pickY);
+      if (d <= bestD) {
+        bestD = d;
+        pickX = c.x;
+        pickY = c.y;
+        hitLabel = c.label;
+      }
+    });
+    insertCoordIntoActiveScript(pickX, pickY, hitLabel);
+  };
+
+  const rememberRightClickedControl = (label, normX, normY) => {
+    lastRightClickedControl = { label, x: normX, y: normY };
+    const coordStr = `${(normX * 100).toFixed(2)} ${(normY * 100).toFixed(2)}`;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(coordStr).catch(() => {});
+    }
+    if (isScriptEditing()) {
+      insertCoordIntoActiveScript(normX, normY, label);
+    } else {
+      populateScriptUseControlSelect();
+      showToast(`Copied [${label}] value: ${coordStr}`);
+    }
+  };
+
+  const closeScriptDrawer = () => {
+    $("scriptSettingsDrawer").classList.add("hidden");
+    postToNative({ type: "set_script_editing_open", open: false });
+    commitEditorDraftSilent();
+    renderControlsEditor();
+  };
+
+  $("controlsEditorCanvas").addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    if (!isScriptEditing()) return;
+    e.stopPropagation();
+    const pos = clientToNorm(e.clientX, e.clientY);
+    handleScriptRightClickNorm(pos.x, pos.y);
+  });
+
+  if ($("scriptUseControlSelect")) {
+    $("scriptUseControlSelect").addEventListener("change", (e) => {
+      const val = e.target.value;
+      if (!val) return;
+      const parts = val.split(",");
+      const nx = parseFloat(parts[0]);
+      const ny = parseFloat(parts[1]);
+      const opt = e.target.selectedOptions && e.target.selectedOptions[0];
+      const lbl = (opt && opt.dataset.label) || "";
+      e.target.value = "";
+      if (Number.isFinite(nx) && Number.isFinite(ny)) {
+        insertCoordIntoActiveScript(nx, ny, lbl);
+      }
+    });
   }
 
   const openScriptSettingsDrawer = (t) => {
@@ -1479,6 +1373,9 @@
     $("scriptPropY").value = Number(t.y ?? 0.5).toFixed(2);
     $("scriptEditorText").value = t.scriptText || "";
     setSwitchState($("swScriptShowKeys"), t.showKeys !== false);
+    populateScriptUseControlSelect();
+    postToNative({ type: "set_script_editing_open", open: true });
+    renderControlsEditor();
   };
 
   const addWidgetAtNorm = (kind, nx, ny) => {
@@ -1555,9 +1452,21 @@
           if (svg) ghost.appendChild(svg.cloneNode(true));
           document.body.appendChild(ghost);
         }
-        if (dragging && ghost) {
-          ghost.style.left = `${me.clientX}px`;
-          ghost.style.top = `${me.clientY}px`;
+        if (dragging) {
+          const cRect = $("controlsEditorCanvas").getBoundingClientRect();
+          const overCanvas = (me.clientX >= cRect.left && me.clientX <= cRect.right &&
+                              me.clientY >= cRect.top && me.clientY <= cRect.bottom);
+          if (ghost) {
+            ghost.style.left = `${me.clientX}px`;
+            ghost.style.top = `${me.clientY}px`;
+            ghost.classList.toggle("hidden", overCanvas);
+          }
+          if (overCanvas) {
+            const pos = clientToNorm(me.clientX, me.clientY);
+            postToNative({ type: "ce_drag_ghost", active: true, kind, x: pos.x, y: pos.y });
+          } else {
+            postToNative({ type: "ce_drag_ghost", active: false });
+          }
         }
       };
 
@@ -1567,6 +1476,9 @@
         if (ghost) {
           ghost.remove();
           ghost = null;
+        }
+        if (dragging) {
+          postToNative({ type: "ce_drag_ghost", active: false });
         }
         if (!dragging) {
           addWidgetAtNorm(kind, 0.50, 0.50);
@@ -1600,7 +1512,7 @@
     $("scriptSettingsDrawer").classList.add("hidden");
     $("ceProfileMenu").classList.add("hidden");
     $("controlsEditorOverlay").classList.remove("hidden");
-    postToNative({ type: "set_controls_editor_open", open: true });
+    postToNative({ type: "set_controls_editor_open", open: true, draft: editorDraft, scriptEditing: false });
     postToNative({ type: "focus_webview" });
     renderKeyBadges();
     updateViewportOverlays();
@@ -1688,8 +1600,11 @@
   });
 
   // Aim & Script settings drawer bindings
-  $("btnCloseAimDrawer").addEventListener("click", () => $("aimSettingsDrawer").classList.add("hidden"));
-  $("btnCloseScriptDrawer").addEventListener("click", () => $("scriptSettingsDrawer").classList.add("hidden"));
+  $("btnCloseAimDrawer").addEventListener("click", () => {
+    $("aimSettingsDrawer").classList.add("hidden");
+    commitEditorDraftSilent();
+  });
+  $("btnCloseScriptDrawer").addEventListener("click", closeScriptDrawer);
   $("scriptBindKey").addEventListener("click", (e) => {
     e.stopPropagation();
     const t = editorDraft && (editorDraft.taps || []).find((x) => x.id === activeScriptTapId);
@@ -1698,34 +1613,35 @@
       t.vk = vk;
       t.label = lbl;
       $("scriptBindKey").value = lbl;
+      commitEditorDraftSilent();
       renderControlsEditor();
     });
   });
   $("scriptPropX").addEventListener("input", (e) => {
     const t = editorDraft && (editorDraft.taps || []).find((x) => x.id === activeScriptTapId);
-    if (t) { t.x = Math.max(0.03, Math.min(0.97, parseFloat(e.target.value) || 0.50)); renderControlsEditor(); }
+    if (t) { t.x = Math.max(0.005, Math.min(0.995, parseFloat(e.target.value) || 0.50)); commitEditorDraftSilent(); renderControlsEditor(); }
   });
   $("scriptPropY").addEventListener("input", (e) => {
     const t = editorDraft && (editorDraft.taps || []).find((x) => x.id === activeScriptTapId);
-    if (t) { t.y = Math.max(0.03, Math.min(0.97, parseFloat(e.target.value) || 0.50)); renderControlsEditor(); }
+    if (t) { t.y = Math.max(0.005, Math.min(0.995, parseFloat(e.target.value) || 0.50)); commitEditorDraftSilent(); renderControlsEditor(); }
   });
   $("scriptEditorText").addEventListener("input", (e) => {
     const t = editorDraft && (editorDraft.taps || []).find((x) => x.id === activeScriptTapId);
     if (t) t.scriptText = e.target.value;
   });
+  $("scriptEditorText").addEventListener("change", () => commitEditorDraftSilent());
   $("swScriptShowKeys").addEventListener("click", () => {
     const t = editorDraft && (editorDraft.taps || []).find((x) => x.id === activeScriptTapId);
     const next = !$("swScriptShowKeys").classList.contains("active");
     setSwitchState($("swScriptShowKeys"), next);
-    if (t) t.showKeys = next;
+    if (t) { t.showKeys = next; commitEditorDraftSilent(); }
   });
   $("btnDeleteScriptNode").addEventListener("click", () => {
     if (editorDraft && activeScriptTapId) {
       editorDraft.taps = (editorDraft.taps || []).filter((x) => x.id !== activeScriptTapId);
     }
     activeScriptTapId = null;
-    $("scriptSettingsDrawer").classList.add("hidden");
-    renderControlsEditor();
+    closeScriptDrawer();
   });
 
   const bindAimKeyInput = (el, onKeySet) => {
@@ -1734,6 +1650,7 @@
       captureKeyOrMouse("Press key or mouse button...", (vk, lbl) => {
         el.value = lbl;
         onKeySet(vk, lbl);
+        commitEditorDraftSilent();
         renderControlsEditor();
       });
     });
@@ -1743,23 +1660,24 @@
   bindAimKeyInput($("aimFreeLookKey"), (vk, lbl) => { if (editorDraft?.aim) { editorDraft.aim.freeLookVk = vk; editorDraft.aim.freeLookLabel = lbl; } });
 
   [
-    ["aimPropX", (v) => { if (editorDraft?.aim) editorDraft.aim.x = Math.max(0.03, Math.min(0.97, parseFloat(v) || 0.65)); }],
-    ["aimPropY", (v) => { if (editorDraft?.aim) editorDraft.aim.y = Math.max(0.03, Math.min(0.97, parseFloat(v) || 0.50)); }],
+    ["aimPropX", (v) => { if (editorDraft?.aim) editorDraft.aim.x = Math.max(0.005, Math.min(0.995, parseFloat(v) || 0.65)); }],
+    ["aimPropY", (v) => { if (editorDraft?.aim) editorDraft.aim.y = Math.max(0.005, Math.min(0.995, parseFloat(v) || 0.50)); }],
     ["aimSensX", (v) => { if (editorDraft?.aim) editorDraft.aim.sensX = Math.max(0.10, Math.min(10.0, parseFloat(v) || 1.30)); }],
     ["aimSensY", (v) => { if (editorDraft?.aim) editorDraft.aim.sensY = Math.max(0.10, Math.min(10.0, parseFloat(v) || 1.70)); }],
     ["aimTweaks", (v) => { if (editorDraft?.aim) editorDraft.aim.tweaks = parseInt(v, 10) || 16450; }],
     ["aimCrossSize", (v) => { if (editorDraft?.aim) editorDraft.aim.crosshairSize = Math.max(1, Math.min(20, parseInt(v, 10) || 4)); }],
     ["aimCrossOpacity", (v) => { if (editorDraft?.aim) editorDraft.aim.crosshairOpacity = Math.max(5, Math.min(100, parseInt(v, 10) || 40)); }],
     ["aimCrossColor", (v) => { if (editorDraft?.aim) editorDraft.aim.crosshairColor = v.trim() || "#ff9900"; }],
-    ["aimFireX", (v) => { if (editorDraft?.aim) editorDraft.aim.fireX = Math.max(0.03, Math.min(0.97, parseFloat(v) || 0.74)); }],
-    ["aimFireY", (v) => { if (editorDraft?.aim) editorDraft.aim.fireY = Math.max(0.03, Math.min(0.97, parseFloat(v) || 0.72)); }],
-    ["aimFreeLookX", (v) => { if (editorDraft?.aim) editorDraft.aim.freeLookX = Math.max(0.03, Math.min(0.97, parseFloat(v) || 0.78)); }],
-    ["aimFreeLookY", (v) => { if (editorDraft?.aim) editorDraft.aim.freeLookY = Math.max(0.03, Math.min(0.97, parseFloat(v) || 0.25)); }],
+    ["aimFireX", (v) => { if (editorDraft?.aim) editorDraft.aim.fireX = Math.max(0.005, Math.min(0.995, parseFloat(v) || 0.74)); }],
+    ["aimFireY", (v) => { if (editorDraft?.aim) editorDraft.aim.fireY = Math.max(0.005, Math.min(0.995, parseFloat(v) || 0.72)); }],
+    ["aimFreeLookX", (v) => { if (editorDraft?.aim) editorDraft.aim.freeLookX = Math.max(0.005, Math.min(0.995, parseFloat(v) || 0.78)); }],
+    ["aimFreeLookY", (v) => { if (editorDraft?.aim) editorDraft.aim.freeLookY = Math.max(0.005, Math.min(0.995, parseFloat(v) || 0.25)); }],
   ].forEach(([id, fn]) => {
     $(id).addEventListener("input", (e) => { fn(e.target.value); renderControlsEditor(); });
+    $(id).addEventListener("change", () => commitEditorDraftSilent());
   });
   $("aimCrosshairStyle").addEventListener("change", (e) => {
-    if (editorDraft?.aim) editorDraft.aim.crosshairStyle = e.target.value;
+    if (editorDraft?.aim) { editorDraft.aim.crosshairStyle = e.target.value; commitEditorDraftSilent(); }
   });
 
   [
@@ -1773,12 +1691,14 @@
       const next = !$(id).classList.contains("active");
       setSwitchState($(id), next);
       fn(next);
+      commitEditorDraftSilent();
       renderControlsEditor();
     });
   });
   $("btnDeleteAimNode").addEventListener("click", () => {
     if (editorDraft?.aim) editorDraft.aim.enabled = false;
     $("aimSettingsDrawer").classList.add("hidden");
+    commitEditorDraftSilent();
     renderControlsEditor();
   });
 
@@ -2137,6 +2057,7 @@
     setSwitchState($("swSetShowTouches"), !!s.showTouches);
     setSwitchState($("swSetPointerLoc"), !!s.pointerLocation);
     updateCliPreview();
+    state._lastSyncedSettingsJson = JSON.stringify(s);
   };
 
   const collectSettingsFromUi = () => {
@@ -2274,7 +2195,8 @@
 
   $("btnSaveSettings").addEventListener("click", () => {
     const nextSettings = collectSettingsFromUi();
-    state.settings = nextSettings;
+    state.settings = Object.assign({}, state.settings || {}, nextSettings);
+    state._lastSyncedSettingsJson = JSON.stringify(state.settings);
     postToNative({ type: "save_settings", settings: nextSettings });
   });
 
@@ -2442,6 +2364,115 @@
         openSettingsModal();
       } else if (msg.type === "open_controls_editor") {
         openControlsEditorOverlay();
+      } else if (msg.type === "ce_canvas_action") {
+        if (!state.controlsEditorOpen) return;
+        if (!editorDraft) editorDraft = cloneBindings(state.bindings);
+        const act = msg.action;
+        if (act === "move") {
+          const tgt = msg.target;
+          if (tgt === "drag_dpad") {
+            editorDraft.dpadX = Number(msg.x ?? 0.18);
+            editorDraft.dpadY = Number(msg.y ?? 0.74);
+          } else if (tgt === "drag_aim" && editorDraft.aim) {
+            editorDraft.aim.x = Number(msg.x ?? 0.65);
+            editorDraft.aim.y = Number(msg.y ?? 0.50);
+            syncAimDrawerFields();
+          } else if (tgt === "drag_fire" && editorDraft.aim) {
+            editorDraft.aim.fireX = Number(msg.x ?? 0.74);
+            editorDraft.aim.fireY = Number(msg.y ?? 0.72);
+            syncAimDrawerFields();
+          } else if (tgt === "drag_freelook" && editorDraft.aim) {
+            editorDraft.aim.freeLookX = Number(msg.x ?? 0.78);
+            editorDraft.aim.freeLookY = Number(msg.y ?? 0.25);
+            syncAimDrawerFields();
+          } else if (tgt === "drag_tap") {
+            const t = (editorDraft.taps || []).find((o) => o.id === msg.id);
+            if (t) {
+              t.x = Number(msg.x ?? t.x);
+              t.y = Number(msg.y ?? t.y);
+              if (activeScriptTapId === t.id && !$("scriptSettingsDrawer").classList.contains("hidden")) {
+                $("scriptPropX").value = Number(t.x).toFixed(2);
+                $("scriptPropY").value = Number(t.y).toFixed(2);
+              }
+            }
+          } else if (tgt === "az_move" || tgt === "az_handle") {
+            editorDraft.aimZoneX = Number(msg.azX ?? 0.50);
+            editorDraft.aimZoneY = Number(msg.azY ?? 0.00);
+            editorDraft.aimZoneW = Number(msg.azW ?? 0.50);
+            editorDraft.aimZoneH = Number(msg.azH ?? 1.00);
+          }
+        } else if (act === "delete") {
+          if (msg.target === "delete_dpad") {
+            editorDraft.dpadEnabled = false;
+          } else if (msg.target === "delete_fire" && editorDraft.aim) {
+            editorDraft.aim.fireEnabled = false;
+            syncAimDrawerFields();
+          } else if (msg.target === "delete_freelook" && editorDraft.aim) {
+            editorDraft.aim.lookAroundEnabled = false;
+            syncAimDrawerFields();
+          } else if (msg.target === "delete_tap") {
+            editorDraft.taps = (editorDraft.taps || []).filter((o) => o.id !== msg.id);
+            if (activeScriptTapId === msg.id) {
+              activeScriptTapId = null;
+              $("scriptSettingsDrawer").classList.add("hidden");
+              postToNative({ type: "set_script_editing_open", open: false });
+            }
+            if (editorSelectedTapId === msg.id) editorSelectedTapId = null;
+          }
+          renderControlsEditor();
+        } else if (act === "open_aim_drawer") {
+          $("scriptSettingsDrawer").classList.add("hidden");
+          postToNative({ type: "set_script_editing_open", open: false });
+          $("aimSettingsDrawer").classList.remove("hidden");
+          syncAimDrawerFields();
+          renderControlsEditor();
+        } else if (act === "open_script_drawer") {
+          const t = (editorDraft.taps || []).find((o) => o.id === msg.id);
+          if (t) openScriptSettingsDrawer(t);
+        } else if (act === "aim_step" && editorDraft.aim) {
+          const dir = Number(msg.dir || 1);
+          if (msg.axis === "x") {
+            editorDraft.aim.sensX = Math.max(0.10, Math.min(10.0, +((editorDraft.aim.sensX ?? 1.30) + dir * 0.05).toFixed(2)));
+          } else {
+            editorDraft.aim.sensY = Math.max(0.10, Math.min(10.0, +((editorDraft.aim.sensY ?? 1.70) + dir * 0.05).toFixed(2)));
+          }
+          syncAimDrawerFields();
+          renderControlsEditor();
+        } else if (act === "rebind") {
+          if (msg.target === "drag_aim" && editorDraft.aim) {
+            captureKeyOrMouse("Press key/mouse for Start/Stop Aim", (vk, lbl) => {
+              editorDraft.aim.startStopVk = vk;
+              editorDraft.aim.startStopLabel = lbl;
+              syncAimDrawerFields();
+              renderControlsEditor();
+            });
+          } else if (msg.target === "drag_freelook" && editorDraft.aim) {
+            captureKeyOrMouse("Press key/mouse for Free look", (vk, lbl) => {
+              editorDraft.aim.freeLookVk = vk;
+              editorDraft.aim.freeLookLabel = lbl;
+              syncAimDrawerFields();
+              renderControlsEditor();
+            });
+          } else if (msg.target === "drag_tap") {
+            const t = (editorDraft.taps || []).find((o) => o.id === msg.id);
+            if (t) {
+              editorSelectedTapId = t.id;
+              renderControlsEditor();
+              captureKeyOrMouse(`Press key or mouse button to bind ${t.kind}`, (vk, lbl) => {
+                t.vk = vk;
+                t.label = lbl;
+                if (activeScriptTapId === t.id) $("scriptBindKey").value = lbl;
+                renderControlsEditor();
+              });
+            }
+          }
+        } else if (act === "rclick_node") {
+          rememberRightClickedControl(msg.label || "Control", Number(msg.x ?? 0.5), Number(msg.y ?? 0.5));
+        }
+      } else if (msg.type === "editor_viewport_rclick") {
+        if (state.controlsEditorOpen && isScriptEditing()) {
+          handleScriptRightClickNorm(Number(msg.x ?? 0.5), Number(msg.y ?? 0.5));
+        }
       } else if (msg.type === "show_recents") {
         state.recentTasks = msg.tasks || [];
         state.recentsOpen = true;
@@ -2457,6 +2488,17 @@
         applyState();
       } else if (msg.type === "dismiss_popovers") {
         closeAllPopovers();
+      } else if (msg.type === "ui_restored_defaults") {
+        closeAllPopovers();
+        closeRecents();
+        $("modalMacroBackdrop").classList.add("hidden");
+        $("modalSettingsBackdrop").classList.add("hidden");
+        $("modalOthersBackdrop").classList.add("hidden");
+        if (state.controlsEditorOpen) {
+          closeControlsEditorOverlay();
+        }
+        state._lastSyncedSettingsJson = "";
+        syncHitRegions();
       } else if (msg.type === "toast") {
         showToast(msg.text || "");
       }

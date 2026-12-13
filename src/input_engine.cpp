@@ -120,8 +120,8 @@ ControlProfile JsonToProfile(const json::Value& obj, const std::string& fallback
         p.aim.startStopLabel = a["startStopLabel"].asString("X button2");
         p.aim.suspendVk = a["suspendVk"].asInt('X');
         p.aim.suspendLabel = a["suspendLabel"].asString("X");
-        p.aim.x = std::clamp(static_cast<float>(a["x"].asDouble(0.8331)), 0.02f, 0.98f);
-        p.aim.y = std::clamp(static_cast<float>(a["y"].asDouble(0.5185)), 0.02f, 0.98f);
+        p.aim.x = std::clamp(static_cast<float>(a["x"].asDouble(0.8331)), 0.005f, 0.995f);
+        p.aim.y = std::clamp(static_cast<float>(a["y"].asDouble(0.5185)), 0.005f, 0.995f);
         p.aim.sensX = std::clamp(static_cast<float>(a["sensX"].asDouble(1.30)), 0.05f, 20.0f);
         p.aim.sensY = std::clamp(static_cast<float>(a["sensY"].asDouble(1.70)), 0.05f, 20.0f);
         p.aim.tweaks = a["tweaks"].asInt(808016450);
@@ -132,8 +132,8 @@ ControlProfile JsonToProfile(const json::Value& obj, const std::string& fallback
         p.aim.crosshairOpacity = std::clamp(a["crosshairOpacity"].asInt(100), 5, 100);
         p.aim.crosshairColor = a["crosshairColor"].asString("#FFFFFF");
         p.aim.fireEnabled = a["fireEnabled"].asBool(true);
-        p.aim.fireX = std::clamp(static_cast<float>(a["fireX"].asDouble(0.8242)), 0.02f, 0.98f);
-        p.aim.fireY = std::clamp(static_cast<float>(a["fireY"].asDouble(0.7898)), 0.02f, 0.98f);
+        p.aim.fireX = std::clamp(static_cast<float>(a["fireX"].asDouble(0.8242)), 0.005f, 0.995f);
+        p.aim.fireY = std::clamp(static_cast<float>(a["fireY"].asDouble(0.7898)), 0.005f, 0.995f);
         p.aim.lookAroundEnabled = a["lookAroundEnabled"].asBool(false);
         p.aim.freeLookX = static_cast<float>(a["freeLookX"].asDouble(-1.0));
         p.aim.freeLookY = static_cast<float>(a["freeLookY"].asDouble(-1.0));
@@ -151,8 +151,8 @@ ControlProfile JsonToProfile(const json::Value& obj, const std::string& fallback
             b.kind = el["kind"].asString("tap");
             b.vkCode = el["vk"].asInt(VK_SPACE);
             b.label = el["label"].asString("Key");
-            b.normX = std::clamp(static_cast<float>(el["x"].asDouble(0.5)), 0.02f, 0.98f);
-            b.normY = std::clamp(static_cast<float>(el["y"].asDouble(0.5)), 0.02f, 0.98f);
+            b.normX = std::clamp(static_cast<float>(el["x"].asDouble(0.5)), 0.005f, 0.995f);
+            b.normY = std::clamp(static_cast<float>(el["y"].asDouble(0.5)), 0.005f, 0.995f);
             b.repeatCount = std::clamp(el["repeatCount"].asInt(5), 1, 50);
             b.scriptText = el["scriptText"].asString("tap 50 50\nWAIT 50");
             b.showKeys = el["showKeys"].asBool(true);
@@ -275,14 +275,45 @@ void InputEngine::SetGameControlsEnabled(bool enabled) {
 
 void InputEngine::SetScheme(const std::string& schemeName) {
     std::lock_guard<std::mutex> lock(m_bindMutex);
+    bool matched = false;
     for (const auto& p : m_profiles) {
         if (p.name == schemeName) {
             ApplyProfileLocked(p);
-            return;
+            matched = true;
+            break;
         }
     }
-    if (!m_profiles.empty()) {
+    if (!matched && !m_profiles.empty()) {
         ApplyProfileLocked(m_profiles[0]);
+    }
+    // Remember the active control scheme across restarts
+    SaveProfilesToDisk();
+}
+
+void InputEngine::SelectProfileForPackage(const std::string& pkg) {
+    std::lock_guard<std::mutex> lock(m_bindMutex);
+    if (pkg.empty()) return;
+    auto lower = [](std::string s) {
+        std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return s;
+    };
+    const std::string pkgLow = lower(pkg);
+    auto bound = [&](const ControlProfile& p) {
+        for (const auto& bp : p.boundPackages) {
+            if (lower(bp) == pkgLow) return true;
+        }
+        return false;
+    };
+    // Keep the user's chosen scheme if it already applies to this app (or applies to every app)
+    for (const auto& p : m_profiles) {
+        if (p.name == m_activeScheme && (p.boundPackages.empty() || bound(p))) return;
+    }
+    for (const auto& p : m_profiles) {
+        if (bound(p)) {
+            ApplyProfileLocked(p);
+            SaveProfilesToDisk();
+            return;
+        }
     }
 }
 
@@ -1279,6 +1310,34 @@ bool InputEngine::DeleteMacroById(const std::string& id) {
     AppendMacroLog("Deleted macro '" + it->name + "'");
     m_macros.erase(it, m_macros.end());
     if (!m_macrosFilePath.empty()) SaveMacrosToDisk(m_macrosFilePath);
+    return true;
+}
+
+void InputEngine::ClearAllMacros() {
+    StopMacroPlayback();
+    std::lock_guard<std::mutex> lock(m_macroMutex);
+    m_macros.clear();
+    m_macroLogs.clear();
+    if (!m_macrosFilePath.empty()) SaveMacrosToDisk(m_macrosFilePath);
+}
+
+bool InputEngine::ReplaceProfilesFromJson(const json::Value& profilesArr, const std::string& active) {
+    if (!profilesArr.isArray() || profilesArr.asArray().empty()) return false;
+    std::lock_guard<std::mutex> lock(m_bindMutex);
+    m_profiles.clear();
+    for (const auto& el : profilesArr.asArray()) {
+        m_profiles.push_back(JsonToProfile(el));
+    }
+    bool matched = false;
+    for (const auto& p : m_profiles) {
+        if (p.name == active) {
+            ApplyProfileLocked(p);
+            matched = true;
+            break;
+        }
+    }
+    if (!matched) ApplyProfileLocked(m_profiles[0]);
+    SaveProfilesToDisk();
     return true;
 }
 
