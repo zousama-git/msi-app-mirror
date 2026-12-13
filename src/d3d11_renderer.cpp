@@ -1,4 +1,5 @@
 #include "d3d11_renderer.h"
+#include "app_paths.h"
 #include <d3dcompiler.h>
 #include <dxgi1_3.h>
 #include <wincodec.h>
@@ -9,7 +10,7 @@
 
 namespace {
 void LogRendererErr(const char* step, HRESULT hr) {
-    std::ofstream ofs("startup_diag.log", std::ios::app);
+    std::ofstream ofs(app_paths::GetWritableDataRoot() / L"startup_diag.log", std::ios::app);
     ofs << "[D3D11] " << step << " hr=0x" << std::hex << static_cast<unsigned long>(hr) << "\n";
 }
 }

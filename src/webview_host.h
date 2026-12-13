@@ -12,7 +12,7 @@ public:
     WebViewHost() = default;
     ~WebViewHost();
 
-    bool Initialize(HWND hostHwnd, const std::wstring& uiFolder, MessageCallback onMessage, std::function<void()> onReady = {});
+    bool Initialize(HWND hostHwnd, const std::wstring& uiFolder, MessageCallback onMessage, std::function<void()> onReady = {}, const std::wstring& appIconsFolder = L"");
     void Shutdown();
 
     void Resize(int width, int height);
@@ -36,5 +36,6 @@ private:
     MessageCallback m_onMessage;
     std::function<void()> m_onReady;
     std::wstring m_uiFolder;
+    std::wstring m_iconsFolder;
     bool m_ready{false};
 };

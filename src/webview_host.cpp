@@ -1,4 +1,5 @@
 #include "webview_host.h"
+#include "app_paths.h"
 #include <shlwapi.h>
 #include <shlobj.h>
 #include <filesystem>
@@ -52,9 +53,10 @@ HMODULE WebViewHost::LoadWebView2Loader() {
     return LoadLibraryW(L"WebView2Loader.dll");
 }
 
-bool WebViewHost::Initialize(HWND hostHwnd, const std::wstring& uiFolder, MessageCallback onMessage, std::function<void()> onReady) {
+bool WebViewHost::Initialize(HWND hostHwnd, const std::wstring& uiFolder, MessageCallback onMessage, std::function<void()> onReady, const std::wstring& appIconsFolder) {
     m_hwnd = hostHwnd;
     m_uiFolder = uiFolder;
+    m_iconsFolder = appIconsFolder;
     m_onMessage = std::move(onMessage);
     m_onReady = std::move(onReady);
 
@@ -65,11 +67,8 @@ bool WebViewHost::Initialize(HWND hostHwnd, const std::wstring& uiFolder, Messag
         GetProcAddress(m_loaderMod, "CreateCoreWebView2EnvironmentWithOptions"));
     if (!createEnvFn) return false;
 
-    // Store WebView2 profile in local writable data dir next to exe or LocalAppData
-    wchar_t exeDir[MAX_PATH]{};
-    GetModuleFileNameW(nullptr, exeDir, MAX_PATH);
-    PathRemoveFileSpecW(exeDir);
-    fs::path userDataDir = fs::path(exeDir) / L"webview2_data";
+    // Store WebView2 profile in local writable data dir (exeDir if writable, else %LOCALAPPDATA%\MSIAppMirror)
+    fs::path userDataDir = app_paths::GetWritableDataRoot() / L"webview2_data";
     std::error_code ec;
     fs::create_directories(userDataDir, ec);
 
@@ -143,6 +142,14 @@ bool WebViewHost::Initialize(HWND hostHwnd, const std::wstring& uiFolder, Messag
             // Map virtual host https://app.msimirror.local -> uiFolder for secure local asset loading
             ComPtr<ICoreWebView2_3> webview3;
             if (SUCCEEDED(m_webview.As(&webview3)) && webview3) {
+                if (!m_iconsFolder.empty()) {
+                    std::error_code iconEc;
+                    fs::create_directories(m_iconsFolder, iconEc);
+                    webview3->SetVirtualHostNameToFolderMapping(
+                        L"icons.msimirror.local",
+                        m_iconsFolder.c_str(),
+                        COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW);
+                }
                 webview3->SetVirtualHostNameToFolderMapping(
                     L"app.msimirror.local",
                     m_uiFolder.c_str(),

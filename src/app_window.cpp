@@ -1,4 +1,5 @@
 #include "app_window.h"
+#include "app_paths.h"
 #include "version.h"
 #include "d3d11_renderer.h"
 #include "h264_decoder.h"
@@ -322,20 +323,14 @@ std::wstring AppWindow::GetCapturesDir() const {
             return customPath.wstring();
         }
     }
-    wchar_t exeDir[MAX_PATH]{};
-    GetModuleFileNameW(nullptr, exeDir, MAX_PATH);
-    PathRemoveFileSpecW(exeDir);
-    fs::path dir = fs::path(exeDir) / L"captures";
+    fs::path dir = app_paths::GetWritableDataRoot() / L"captures";
     std::error_code ec;
     fs::create_directories(dir, ec);
     return dir.wstring();
 }
 
 std::wstring AppWindow::GetConfigDir() const {
-    wchar_t exeDir[MAX_PATH]{};
-    GetModuleFileNameW(nullptr, exeDir, MAX_PATH);
-    PathRemoveFileSpecW(exeDir);
-    fs::path dir = fs::path(exeDir) / L"config";
+    fs::path dir = app_paths::GetWritableDataRoot() / L"config";
     std::error_code ec;
     fs::create_directories(dir, ec);
     return dir.wstring();
@@ -513,6 +508,9 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow, bool selfTestMode, con
         uiPath = fs::path(exeDir) / L".." / L"ui";
     }
     m_uiFolder = fs::weakly_canonical(uiPath).wstring();
+    const std::wstring appIconsDir = app_paths::IsDirectoryWritable(m_uiFolder)
+        ? (fs::path(m_uiFolder) / L"app_icons").wstring()
+        : (app_paths::GetWritableDataRoot() / L"app_icons").wstring();
 
     m_webview = std::make_unique<WebViewHost>();
     m_webview->Initialize(
@@ -527,7 +525,8 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow, bool selfTestMode, con
             }
             m_uiInitialized = true;
             m_selfTestReadyTick = GetTickCount64();
-        });
+        },
+        appIconsDir);
 
     ShowWindow(m_hwnd, nCmdShow);
     UpdateWindow(m_hwnd);
@@ -2516,7 +2515,9 @@ void AppWindow::FetchAppsAsync(const std::string& serial, bool forceRefresh) {
     LoadCachedApps(serial);
     BroadcastApps();
 
-    std::wstring iconDir = (fs::path(m_uiFolder) / L"app_icons").wstring();
+    std::wstring iconDir = app_paths::IsDirectoryWritable(m_uiFolder)
+        ? (fs::path(m_uiFolder) / L"app_icons").wstring()
+        : (app_paths::GetWritableDataRoot() / L"app_icons").wstring();
     wchar_t exeDir[MAX_PATH]{};
     GetModuleFileNameW(nullptr, exeDir, MAX_PATH);
     PathRemoveFileSpecW(exeDir);

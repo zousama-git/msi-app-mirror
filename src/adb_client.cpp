@@ -1,4 +1,5 @@
 #include "adb_client.h"
+#include "app_paths.h"
 #include <psapi.h>
 #include <shlwapi.h>
 #include <sstream>
@@ -50,13 +51,17 @@ bool AdbClient::FindAdbExecutable() {
 
     wchar_t localAppData[MAX_PATH]{};
     if (GetEnvironmentVariableW(L"LOCALAPPDATA", localAppData, MAX_PATH) > 0) {
+        candidates.push_back(fs::path(localAppData) / L"MSIAppMirror" / L"platform-tools" / L"adb.exe");
         candidates.push_back(fs::path(localAppData) / L"Android" / L"Sdk" / L"platform-tools" / L"adb.exe");
     }
     wchar_t androidHome[MAX_PATH]{};
     if (GetEnvironmentVariableW(L"ANDROID_HOME", androidHome, MAX_PATH) > 0) {
         candidates.push_back(fs::path(androidHome) / L"platform-tools" / L"adb.exe");
     }
-    candidates.push_back(L"C:\\Users\\vezinduna\\AppData\\Local\\Android\\Sdk\\platform-tools\\adb.exe");
+    wchar_t androidSdkRoot[MAX_PATH]{};
+    if (GetEnvironmentVariableW(L"ANDROID_SDK_ROOT", androidSdkRoot, MAX_PATH) > 0) {
+        candidates.push_back(fs::path(androidSdkRoot) / L"platform-tools" / L"adb.exe");
+    }
     candidates.push_back(L"C:\\Program Files\\BlueStacks_msi5\\HD-Adb.exe");
 
     for (const auto& c : candidates) {
@@ -415,7 +420,7 @@ std::vector<AndroidAppInfo> AdbClient::FetchInstalledAppsWithIcons(
                 DWORD written = 0;
                 WriteFile(hFile, raw.data() + pos, pngLen, &written, nullptr);
                 CloseHandle(hFile);
-                iconRel = "app_icons/" + pkg + ".png";
+                iconRel = "https://icons.msimirror.local/" + pkg + ".png";
             }
         }
         pos += pngLen;
