@@ -1030,7 +1030,7 @@
       if (hit) finish(hit[0], hit[1]);
     };
     const onCtx = (ce) => { ce.preventDefault(); ce.stopPropagation(); };
-    listeningBindHandler = { onKey, onMouse, onCtx };
+    listeningBindHandler = { onKey, onMouse, onCtx, finish };
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("mousedown", onMouse, true);
     window.addEventListener("contextmenu", onCtx, true);
@@ -2468,6 +2468,10 @@
           }
         } else if (act === "rclick_node") {
           rememberRightClickedControl(msg.label || "Control", Number(msg.x ?? 0.5), Number(msg.y ?? 0.5));
+        }
+      } else if (msg.type === "ce_capture_mouse") {
+        if (listeningBindHandler && listeningBindHandler.finish) {
+          listeningBindHandler.finish(msg.vk, msg.label);
         }
       } else if (msg.type === "editor_viewport_rclick") {
         if (state.controlsEditorOpen && isScriptEditing()) {

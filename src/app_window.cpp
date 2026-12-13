@@ -3815,6 +3815,27 @@ LRESULT AppWindow::HandleHudMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
             }
             return 0;
         }
+        case WM_MBUTTONDOWN: {
+            if (m_webview && m_webview->IsReady()) {
+                json::Object ev;
+                ev["type"] = "ce_capture_mouse";
+                ev["vk"] = VK_MBUTTON;
+                ev["label"] = "Middle click";
+                m_webview->PostJson(json::Value(std::move(ev)));
+            }
+            return 0;
+        }
+        case WM_XBUTTONDOWN: {
+            UINT xbtn = (GET_XBUTTON_WPARAM(wParam) == XBUTTON1) ? VK_XBUTTON1 : VK_XBUTTON2;
+            if (m_webview && m_webview->IsReady()) {
+                json::Object ev;
+                ev["type"] = "ce_capture_mouse";
+                ev["vk"] = static_cast<int>(xbtn);
+                ev["label"] = (xbtn == VK_XBUTTON1) ? "X button1" : "X button2";
+                m_webview->PostJson(json::Value(std::move(ev)));
+            }
+            return TRUE;
+        }
         case WM_RBUTTONDOWN: {
             int mx = GET_X_LPARAM(lParam);
             int my = GET_Y_LPARAM(lParam);
@@ -3832,14 +3853,11 @@ LRESULT AppWindow::HandleHudMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
                 }
                 return 0;
             }
-            const EditorHitTarget* ht = hitTopTarget(mx, my, false);
-            if (ht && ht->kind.rfind("drag_", 0) == 0 && m_webview && m_webview->IsReady()) {
+            if (m_webview && m_webview->IsReady()) {
                 json::Object ev;
-                ev["type"] = "ce_canvas_action";
-                ev["action"] = "rclick_node";
-                ev["label"] = ht->label;
-                ev["x"] = static_cast<double>(ht->normX);
-                ev["y"] = static_cast<double>(ht->normY);
+                ev["type"] = "ce_capture_mouse";
+                ev["vk"] = VK_RBUTTON;
+                ev["label"] = "Right click";
                 m_webview->PostJson(json::Value(std::move(ev)));
             }
             return 0;

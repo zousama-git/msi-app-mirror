@@ -182,46 +182,50 @@ ControlProfile InputEngine::MakeDefaultStandardProfile() {
     p.category = "fps";
     p.builtIn = true;
     p.dpadEnabled = true;
-    p.dpadX = 0.1807f;
-    p.dpadY = 0.8219f;
+    p.dpadX = 0.1677f;
+    p.dpadY = 0.7551f;
+    p.dpadRadius = 0.0811f;
     p.aimZoneX = 0.50f;
     p.aimZoneY = 0.00f;
     p.aimZoneW = 0.50f;
     p.aimZoneH = 1.00f;
     p.boundPackages = {"com.dts.freefireth", "com.dts.freefiremax"};
     p.aim.enabled = true;
-    p.aim.startStopVk = VK_XBUTTON2;
-    p.aim.startStopLabel = "X button2";
+    p.aim.startStopVk = VK_F1;
+    p.aim.startStopLabel = "F1";
     p.aim.suspendVk = 'X';
     p.aim.suspendLabel = "X";
-    p.aim.x = 0.8331f;
-    p.aim.y = 0.5185f;
-    p.aim.sensX = 1.30f;
-    p.aim.sensY = 1.70f;
+    p.aim.x = 0.7765f;
+    p.aim.y = 0.5000f;
+    p.aim.sensX = 0.30f;
+    p.aim.sensY = 0.40f;
     p.aim.fireEnabled = true;
-    p.aim.fireX = 0.1218f;
-    p.aim.fireY = 0.4683f;
+    p.aim.fireX = 0.8179f;
+    p.aim.fireY = 0.7486f;
     p.taps = {
-        {"ff_1",  "tap",    '2',          "2",            0.8943f, 0.1465f, 5, "", true, 20, false},
-        {"ff_2",  "tap",    '3',          "3",            0.9364f, 0.1478f, 5, "", true, 21, false},
-        {"ff_3",  "tap",    '4',          "4",            0.9771f, 0.1527f, 5, "", true, 22, false},
-        {"ff_4",  "tap",    'Q',          "Q",            0.0249f, 0.5923f, 5, "", true, 23, false},
-        {"ff_5",  "tap",    'R',          "R",            0.9467f, 0.0700f, 5, "", true, 24, false},
-        {"ff_6",  "tap",    VK_SHIFT,     "Shift",        0.9853f, 0.6102f, 5, "", true, 25, false},
-        {"ff_7",  "tap",    VK_SPACE,     "Space",        0.9832f, 0.8301f, 5, "", true, 26, false},
-        {"ff_8",  "tap",    'C',          "C",            0.9857f, 0.9497f, 5, "", true, 27, false},
-        {"ff_9",  "tap",    'Z',          "Z",            0.9860f, 0.7215f, 5, "", true, 28, false},
-        {"ff_10", "tap",    '5',          "5",            0.0279f, 0.7989f, 5, "", true, 29, false},
-        {"ff_11", "tap",    VK_TAB,       "Tab",          0.0250f, 0.6916f, 5, "", true, 30, false},
-        {"ff_12", "tap",    'M',          "M",            0.0704f, 0.1406f, 5, "", true, 31, false},
-        {"ff_13", "tap",    VK_MBUTTON,   "Middle click", 0.0296f, 0.9072f, 5, "", true, 32, false},
-        {"ff_14", "tap",    'F',          "F",            0.9845f, 0.2194f, 5, "", true, 33, false},
-        {"ff_15", "tap",    'F',          "F",            0.7541f, 0.1405f, 5, "", true, 34, false},
-        {"ff_16", "tap",    VK_CONTROL,   "Ctrl",         0.9870f, 0.3995f, 5, "", true, 35, false},
-        {"ff_17", "tap",    VK_XBUTTON1,  "X button1",    0.9852f, 0.4984f, 5, "", true, 36, false},
-        {"ff_18", "script", 'E',          "E",            0.6507f, 0.5034f, 5, "tap 4.01961 59.3137\nWAIT 50\ntap 9.70588 48.2843", true, 37, false},
-        {"ff_19", "tap",    VK_MENU,      "Alt",          0.6814f, 0.8270f, 5, "", true, 38, false},
-        {"ff_20", "tap",    VK_RBUTTON,   "Right click",  0.0305f, 0.4697f, 5, "", true, 39, false},
+        {"ff_1",  "tap", 'H',        "H",           0.8015f, 0.3620f, 5, "", true, 20, false},
+        {"ff_2",  "tap", 'G',        "G",           0.8760f, 0.3656f, 5, "", true, 21, false},
+        {"ff_3",  "tap", 'F',        "F",           0.9506f, 0.3566f, 5, "", true, 22, false},
+        {"ff_4",  "tap", 'F',        "F",           0.7157f, 0.5108f, 5, "", true, 23, false},
+        {"ff_5",  "tap", VK_RBUTTON, "Right click", 0.9621f, 0.5405f, 5, "", true, 24, false},
+        {"ff_6",  "tap", '2',        "2",           0.8337f, 0.2312f, 5, "", true, 25, false},
+        {"ff_7",  "tap", '3',        "3",           0.9002f, 0.2258f, 5, "", true, 26, false},
+        {"ff_8",  "tap", '4',        "4",           0.9627f, 0.2348f, 5, "", true, 27, false},
+        {"ff_9",  "tap", '6',        "6",           0.0302f, 0.7581f, 5, "", true, 28, false},
+        {"ff_10", "tap", 'R',        "R",           0.9123f, 0.1254f, 5, "", true, 29, false},
+        {"ff_11", "tap", VK_SHIFT,   "Shift",       0.1673f, 0.4355f, 5, "", true, 30, false},
+        {"ff_12", "tap", VK_SPACE,   "Space",       0.9617f, 0.6900f, 5, "", true, 31, false},
+        {"ff_13", "tap", 'C',        "C",           0.9375f, 0.8925f, 5, "", true, 32, false},
+        {"ff_14", "tap", 'Z',        "Z",           0.8246f, 0.9247f, 5, "", true, 33, false},
+        {"ff_15", "tap", 'G',        "G",           0.7137f, 0.6254f, 5, "", true, 34, false},
+        {"ff_16", "tap", '5',        "5",           0.0312f, 0.6290f, 5, "", true, 35, false},
+        {"ff_17", "tap", VK_TAB,     "Tab",         0.0302f, 0.5036f, 5, "", true, 36, false},
+        {"ff_18", "tap", 'M',        "M",           0.0896f, 0.1491f, 5, "", true, 37, false},
+        {"ff_19", "tap", 'G',        "G",           0.6274f, 0.5035f, 5, "", true, 38, false},
+        {"ff_20", "tap", 'B',        "B",           0.7149f, 0.6626f, 5, "", true, 39, false},
+        {"ff_21", "tap", 'T',        "T",           0.1843f, 0.0349f, 5, "", true, 40, false},
+        {"ff_22", "tap", 'Y',        "Y",           0.1839f, 0.1088f, 5, "", true, 41, false},
+        {"ff_23", "tap", 'G',        "G",           0.7798f, 0.4890f, 5, "", true, 42, false},
     };
     return p;
 }
@@ -424,8 +428,8 @@ void InputEngine::LoadProfilesFromDisk(const std::wstring& path) {
     auto parsed = json::parse(content);
     if (!parsed.isObject()) return;
 
-    // Upgrade legacy profiles cleanly to v3 (Standard only, right-half Aim Zone, per-app binding)
-    if (parsed["schemaVersion"].asInt(1) < 3) {
+    // Upgrade legacy profiles cleanly to v4 (new Default keymap)
+    if (parsed["schemaVersion"].asInt(1) < 4) {
         SaveProfilesToDisk();
         return;
     }
@@ -454,7 +458,7 @@ void InputEngine::LoadProfilesFromDisk(const std::wstring& path) {
 void InputEngine::SaveProfilesToDisk() const {
     if (m_profilesFilePath.empty()) return;
     json::Object root;
-    root["schemaVersion"] = 3;
+    root["schemaVersion"] = 4;
     root["active"] = m_activeScheme;
     json::Array arr;
     for (const auto& p : m_profiles) {
