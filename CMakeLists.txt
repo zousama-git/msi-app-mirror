@@ -34,40 +34,14 @@ configure_file(
 
 set(APP_SOURCES
     src/main.cpp
+    src/app_window.cpp
     src/webview_host.cpp
+    src/d3d11_renderer.cpp
     src/h264_decoder.cpp
+    src/adb_client.cpp
+    src/scrcpy_session.cpp
+    src/input_engine.cpp
     src/mp4_recorder.cpp
-
-    src/app_window/app_window_helpers.cpp
-    src/app_window/app_window_core.cpp
-    src/app_window/app_window_layout.cpp
-    src/app_window/app_window_state.cpp
-    src/app_window/app_window_media.cpp
-    src/app_window/app_window_settings.cpp
-    src/app_window/app_window_apps.cpp
-    src/app_window/app_window_web_messages.cpp
-    src/app_window/app_window_wndproc.cpp
-
-    src/d3d11_renderer/d3d11_shaders.cpp
-    src/d3d11_renderer/d3d11_init.cpp
-    src/d3d11_renderer/d3d11_render.cpp
-
-    src/adb_client/adb_helpers.cpp
-    src/adb_client/adb_process.cpp
-    src/adb_client/adb_apps.cpp
-    src/adb_client/adb_device.cpp
-
-    src/scrcpy_session/scrcpy_helpers.cpp
-    src/scrcpy_session/scrcpy_connection.cpp
-    src/scrcpy_session/scrcpy_audio.cpp
-    src/scrcpy_session/scrcpy_control.cpp
-
-    src/input_engine/input_helpers.cpp
-    src/input_engine/input_profiles.cpp
-    src/input_engine/input_scripts.cpp
-    src/input_engine/input_keyboard_mouse.cpp
-    src/input_engine/input_macros.cpp
-
     resources/app.rc
     resources/app.manifest
 )

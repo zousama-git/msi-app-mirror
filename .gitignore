@@ -1,13 +1,25 @@
-# Build & IDE artifacts
-build/
-out/
-.vs/
-*.pdb
-*.obj
-*.res
-*.log
-*.user
+# Build & CMake artifacts
+/build/
+/out/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+Makefile
+
+# Visual Studio & IDE caches
+/.vs/
 *.suo
-*.sln
-*.vcxproj*
-webview2_data/
+*.user
+*.userosscache
+*.sln.docstates
+*.VC.db
+*.VC.VC.opendb
+
+# Runtime caches, logs & captures
+/ui/app_icons/
+*.log
+*.pdb
+*.ilk
+*.obj
+selftest_*
+*.png.json

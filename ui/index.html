@@ -401,8 +401,558 @@
     </div>
   </div>
 
-  <div id="partialMacroModal"></div>
-  <div id="partialSettingsModal"></div>
+  <!-- MACRO MANAGER MODAL (Pixel-accurate MSI App Mirror macro manager) -->
+  <div id="modalMacroBackdrop" class="modal-backdrop hidden">
+    <div id="modalMacro" class="macro-modal" data-hit-region>
+      <div class="macro-titlebar">
+        <div class="macro-title-left">
+          <svg class="macro-logo-svg" viewBox="0 0 20 20">
+            <path d="M10 2.6a7.4 7.4 0 1 1-6.2 11.4" stroke="#E6E8EE" stroke-width="1.3" fill="none"/>
+            <path d="M3.8 6a7.4 7.4 0 0 1 6.2-3.4" stroke="#EB2C43" stroke-width="1.5" fill="none"/>
+            <polygon points="8.2,6.8 13.4,10 8.2,13.2" fill="#FFFFFF"/>
+          </svg>
+          <span>MSI App Mirror macro manager</span>
+        </div>
+        <div class="macro-title-right">
+          <button id="btnMacroClose" class="chrome-btn"><svg viewBox="0 0 18 18"><path d="M4.5 4.5l9 9M13.5 4.5l-9 9"/></svg></button>
+        </div>
+      </div>
+
+      <div class="macro-toolbar">
+        <div class="macro-tool-left">
+          <button id="btnRecordNewMacro" class="msi-grad-btn macro-rec-btn">
+            <span class="rec-circle" id="macroRecDot"></span>
+            <span id="macroRecBtnLabel">Record new macro</span>
+          </button>
+          <button class="macro-sec-btn" id="btnMacroScheduler" disabled>
+            <svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="11" rx="1"/><path d="M5 1.5v3M11 1.5v3M2 6.5h12"/></svg>
+            <span>Scheduler</span>
+          </button>
+        </div>
+        <div class="macro-search-box">
+          <input type="text" id="inputMacroSearch" placeholder="Search" />
+          <svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
+        </div>
+      </div>
+
+      <div class="macro-tabs">
+        <button class="macro-tab active" data-tab="all">
+          <svg viewBox="0 0 16 16"><path d="M2 4h12M5 8h9M5 12h9"/></svg>
+          <span>All macros</span>
+        </button>
+        <button class="macro-tab" data-tab="recent">
+          <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.8"/><path d="M8 4.8V8l2.4 1.6"/></svg>
+          <span>Recent</span>
+        </button>
+        <button class="macro-tab" data-tab="logs">
+          <svg viewBox="0 0 16 16"><path d="M4 4h9M4 8h9M4 12h9M2 4h.8M2 8h.8M2 12h.8"/></svg>
+          <span>Logs</span>
+        </button>
+      </div>
+
+      <div class="macro-content" id="macroEmptyView">
+        <div class="macro-empty-icon">
+          <svg viewBox="0 0 64 64">
+            <circle cx="32" cy="32" r="28" stroke="#AEB4C0" stroke-width="1.8" fill="none"/>
+            <path d="M32 18v18" stroke="#AEB4C0" stroke-width="2.2"/>
+            <circle cx="32" cy="43" r="1.6" fill="#AEB4C0"/>
+          </svg>
+        </div>
+        <div class="macro-empty-title">No macros</div>
+        <div class="macro-empty-desc">
+          Record or import macros to automate mundane in-game tasks. You can also import JSON macros.
+        </div>
+        <div class="macro-empty-actions">
+          <button id="btnEmptyRecord" class="msi-grad-btn macro-rec-btn">
+            <span class="rec-circle"></span>
+            <span>Record</span>
+          </button>
+          <button id="btnEmptyImport" class="macro-outline-btn">
+            <svg viewBox="0 0 16 16"><path d="M8 2.5v7.5M5.2 7.2L8 10l2.8-2.8M2.5 10.5v3h11v-3"/></svg>
+            <span>Import</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="macro-list-view hidden" id="macroListView">
+        <div id="macroRowsContainer" class="macro-rows"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SETTINGS MODAL (Exact MSI App Player Theme & 11 Tabs) -->
+  <div id="modalSettingsBackdrop" class="modal-backdrop hidden">
+    <div id="modalSettings" class="settings-modal" data-hit-region>
+      <button id="btnSettingsClose" class="settings-close-x" title="Close">
+        <svg viewBox="0 0 18 18"><path d="M4.5 4.5l9 9M13.5 4.5l-9 9"/></svg>
+      </button>
+      <div class="settings-shell">
+        <div class="settings-header-title">Settings</div>
+        <div class="settings-body">
+          <nav class="settings-nav" id="settingsNav">
+            <button class="set-nav-item active" data-pane="panePerformance"><span>Performance</span></button>
+            <button class="set-nav-item" data-pane="paneDisplay"><span>Display</span></button>
+            <button class="set-nav-item" data-pane="paneGraphics"><span>Graphics &amp; Stream</span></button>
+            <button class="set-nav-item" data-pane="paneGameSettings"><span>Game settings</span></button>
+            <button class="set-nav-item" data-pane="paneDevices"><span>Devices</span></button>
+            <button class="set-nav-item" data-pane="paneControls"><span>Controls &amp; Input</span></button>
+            <button class="set-nav-item" data-pane="panePreferences"><span>Preferences</span></button>
+            <button class="set-nav-item" data-pane="paneShortcuts"><span>Shortcuts</span></button>
+            <button class="set-nav-item" data-pane="paneUserData"><span>User data</span></button>
+            <button class="set-nav-item" data-pane="paneAdvanced"><span>Advanced</span></button>
+            <button class="set-nav-item" data-pane="paneAbout"><span>About</span></button>
+          </nav>
+
+          <div class="settings-right-col">
+            <div class="settings-panes">
+              <!-- 1. Performance -->
+              <div id="panePerformance" class="set-pane">
+                <div class="set-block">
+                  <div class="set-row-between">
+                    <span class="set-field-title">Frame rate</span>
+                    <span class="set-val-badge" id="lblFpsLimitVal">Automatic</span>
+                  </div>
+                  <div class="set-slider-wrap">
+                    <input type="range" id="setFpsSlider" class="msi-red-slider" min="0" max="240" step="10" value="0" />
+                    <div class="set-slider-ticks"><span style="--pos:0">Automatic</span><span style="--pos:0.25">60</span><span style="--pos:0.5">120</span><span style="--pos:0.75">180</span><span style="--pos:1">240</span></div>
+                  </div>
+                  <div class="set-row-between set-mt-12">
+                    <span class="set-sub-label">Display FPS during gameplay</span>
+                    <button type="button" class="msi-switch active" id="swSetShowFps" role="switch" aria-checked="true"><span class="knob"></span></button>
+                  </div>
+                </div>
+
+                <div class="set-block">
+                  <div class="set-section-label">Device optimization</div>
+                  <div class="set-row-between set-mb-10">
+                    <div>
+                      <div class="set-sub-label">Performance mode</div>
+                      <div class="set-hint">Android 11 or newer</div>
+                    </div>
+                    <button type="button" class="msi-switch" id="swSetPerfMode" role="switch" aria-checked="false"><span class="knob"></span></button>
+                  </div>
+                  <div class="set-row-between set-mb-12">
+                    <span class="set-sub-label">Enable fast animations</span>
+                    <button type="button" class="msi-switch" id="swSetFastAnim" role="switch" aria-checked="false"><span class="knob"></span></button>
+                  </div>
+                  <div class="set-row-between set-mb-10">
+                    <div>
+                      <div class="set-sub-label">Close background apps</div>
+                      <div class="set-hint">Frees memory before playing</div>
+                    </div>
+                    <button type="button" id="btnSetCloseBgApps" class="msi-outline-btn">Close background apps</button>
+                  </div>
+                  <div class="set-row-between">
+                    <div>
+                      <div class="set-sub-label">Clear app cache</div>
+                      <div class="set-hint">Deletes temporary files</div>
+                    </div>
+                    <button type="button" id="btnSetClearCache" class="msi-outline-btn">Clear app cache</button>
+                  </div>
+                </div>
+
+                <div class="set-block set-no-border">
+                  <div class="set-section-label">Telemetry</div>
+                  <div class="set-row-between">
+                    <div>
+                      <div class="set-sub-label">Monitor battery and temperature</div>
+                      <div class="set-hint" id="setBatteryHint">Polls device every 10 seconds during session</div>
+                    </div>
+                    <button type="button" class="msi-switch" id="swSetMonitorBattery" role="switch" aria-checked="false"><span class="knob"></span></button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 2. Display -->
+              <div id="paneDisplay" class="set-pane hidden">
+                <div class="set-block">
+                  <div class="set-field-title set-mb-10">Display resolution</div>
+                  <div class="set-two-col">
+                    <div class="set-col">
+                      <label class="set-sub-label">Max stream resolution</label>
+                      <select id="setDispMaxSize" class="msi-select set-select">
+                        <option value="0">Automatic</option>
+                        <option value="480">480</option>
+                        <option value="640">640</option>
+                        <option value="960">960</option>
+                        <option value="1080">1080</option>
+                        <option value="1600">1600</option>
+                        <option value="1920">1920</option>
+                        <option value="2400">2400</option>
+                        <option value="2560">2560</option>
+                        <option value="3200">3200</option>
+                      </select>
+                    </div>
+                    <div class="set-col">
+                      <label class="set-sub-label">Screen orientation</label>
+                      <select id="setDispOrient" class="msi-select set-select">
+                        <option value="auto">Automatic</option>
+                        <option value="0">0&deg;</option>
+                        <option value="90">90&deg;</option>
+                        <option value="180">180&deg;</option>
+                        <option value="270">270&deg;</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="set-mt-12">
+                    <label class="set-sub-label">Custom ADB resolution</label>
+                    <div class="set-inline-inputs">
+                      <input type="text" inputmode="numeric" id="setCustomWidth" class="msi-input-sm no-spin" placeholder="Width (1080)" />
+                      <span class="set-mul">&times;</span>
+                      <input type="text" inputmode="numeric" id="setCustomHeight" class="msi-input-sm no-spin" placeholder="Height (1920)" />
+                      <button type="button" id="btnResetDispSize" class="msi-outline-btn">Reset</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="set-block">
+                  <div class="set-field-title set-mb-10">Pixel density</div>
+                  <div class="set-radio-grid">
+                    <label class="msi-radio"><input type="radio" name="dpiRadio" value="160" /><span>160 DPI (Low)</span></label>
+                    <label class="msi-radio"><input type="radio" name="dpiRadio" value="240" /><span>240 DPI (Medium)</span></label>
+                    <label class="msi-radio"><input type="radio" name="dpiRadio" value="320" /><span>320 DPI (High)</span></label>
+                    <label class="msi-radio"><input type="radio" name="dpiRadio" value="custom" /><span>Custom</span></label>
+                  </div>
+                  <div class="set-mt-8 hidden" id="setCustomDpiWrap">
+                    <input type="text" inputmode="numeric" id="setCustomDpi" class="msi-input-sm no-spin" placeholder="Custom DPI" />
+                  </div>
+                </div>
+
+                <div class="set-block set-no-border">
+                  <div class="set-field-title set-mb-10">Mouse cursor style</div>
+                  <div class="set-radio-row">
+                    <label class="msi-radio">
+                      <input type="radio" name="cursorStyle" value="system" />
+                      <svg viewBox="0 0 16 16" class="cursor-preview-svg"><polygon points="2,1 2,13 5.4,9.8 8.2,14.5 9.8,13.6 7,9 11.5,9" fill="#FFFFFF" stroke="#111" stroke-width="0.9"/></svg>
+                      <span>System default</span>
+                    </label>
+                    <label class="msi-radio">
+                      <input type="radio" name="cursorStyle" value="msi" />
+                      <svg viewBox="0 0 18 18" class="cursor-preview-svg"><polygon points="3,1.5 3,15.5 7.8,11.2 14.5,11.2" fill="#EB2C43" stroke="#9B1122" stroke-width="0.9"/></svg>
+                      <span>MSI App Mirror</span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 3. Graphics & Stream -->
+              <div id="paneGraphics" class="set-pane hidden">
+                <div class="set-block">
+                  <div class="set-section-label">Video stream</div>
+                  <div class="set-row-between set-mb-12">
+                    <div>
+                      <div class="set-sub-label">Enable video stream</div>
+                      <div class="set-hint">Show device picture on PC</div>
+                    </div>
+                    <button type="button" class="msi-switch active" id="swSetEnableVideo" role="switch" aria-checked="true"><span class="knob"></span></button>
+                  </div>
+                  <div class="set-three-col">
+                    <div class="set-col">
+                      <label class="set-sub-label">Video bitrate</label>
+                      <input type="text" id="setVideoBitrate" class="msi-input" value="12M" placeholder="12M" />
+                    </div>
+                    <div class="set-col">
+                      <label class="set-sub-label">Video codec</label>
+                      <select id="setVideoCodec" class="msi-select set-select">
+                        <option value="h264">H.264</option>
+                        <option value="h265">H.265</option>
+                        <option value="av1">AV1</option>
+                      </select>
+                    </div>
+                    <div class="set-col">
+                      <label class="set-sub-label">Video buffer (ms)</label>
+                      <input type="number" id="setVideoBuffer" class="msi-input" value="0" min="0" />
+                    </div>
+                  </div>
+                </div>
+
+                <div class="set-block set-no-border">
+                  <div class="set-section-label">Graphics &amp; Encoder</div>
+                  <div class="set-mb-12">
+                    <label class="set-sub-label">Graphics renderer</label>
+                    <select id="setGraphicsRenderer" class="msi-select set-select">
+                      <option value="auto">Automatic</option>
+                      <option value="d3d">Direct3D</option>
+                      <option value="opengl">OpenGL</option>
+                      <option value="opengles2">OpenGL ES 2</option>
+                      <option value="software">Software</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="set-sub-label">Device video encoder</label>
+                    <div class="set-inline-inputs set-mb-8">
+                      <input type="text" id="setVideoEncoder" class="msi-input" placeholder="Automatic" />
+                      <button type="button" id="btnDetectEncoders" class="msi-outline-btn">Detect encoders</button>
+                    </div>
+                    <select id="setEncoderPreset" class="msi-select set-select">
+                      <option value="">Automatic</option>
+                      <option value="OMX.Exynos.AVC.Encoder">Hardware</option>
+                      <option value="c2.android.avc.encoder">Software</option>
+                    </select>
+                    <div id="setDetectedEncodersList" class="detected-encoders-list hidden"></div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 4. Game settings -->
+              <div id="paneGameSettings" class="set-pane hidden">
+                <div class="set-block set-no-border">
+                  <div class="set-field-title">Launch in fullscreen</div>
+                  <div class="set-hint set-mb-12">App-specific cursor &amp; display rules</div>
+                  <div class="set-row-between set-game-rule-row">
+                    <span class="set-sub-label">All apps</span>
+                    <button type="button" class="msi-switch" id="swSetFullscreenAll" role="switch" aria-checked="false"><span class="knob"></span></button>
+                  </div>
+                  <div id="setGamesRulesList" class="set-games-rules-list"></div>
+                </div>
+              </div>
+
+              <!-- 5. Devices -->
+              <div id="paneDevices" class="set-pane hidden">
+                <div class="set-block">
+                  <div class="set-section-label">Audio stream</div>
+                  <div class="set-row-between set-mb-12">
+                    <div>
+                      <div class="set-sub-label">Enable audio stream</div>
+                      <div class="set-hint">Listen to device through PC speakers</div>
+                    </div>
+                    <button type="button" class="msi-switch active" id="swSetEnableAudio" role="switch" aria-checked="true"><span class="knob"></span></button>
+                  </div>
+                  <div>
+                    <label class="set-sub-label">Audio codec</label>
+                    <select id="setAudioCodec" class="msi-select set-select">
+                      <option value="opus">Opus</option>
+                      <option value="aac">AAC</option>
+                      <option value="flac">FLAC</option>
+                      <option value="raw">RAW</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="set-block set-no-border">
+                  <div class="set-section-label">Preferred PC devices</div>
+                  <div class="set-mb-12">
+                    <label class="set-sub-label">Speakers</label>
+                    <select id="setSpeakerDev" class="msi-select set-select"></select>
+                  </div>
+                  <div>
+                    <label class="set-sub-label">Microphone</label>
+                    <select id="setMicDev" class="msi-select set-select"></select>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 6. Controls & Input -->
+              <div id="paneControls" class="set-pane hidden">
+                <div class="set-block">
+                  <div class="set-field-title set-mb-10">Input protocol</div>
+                  <div class="set-radio-row">
+                    <label class="msi-radio"><input type="radio" name="inputProtocol" value="uhid" /><span><strong>UHID (Recommended)</strong></span></label>
+                    <label class="msi-radio"><input type="radio" name="inputProtocol" value="sdk" /><span><strong>SDK</strong></span></label>
+                  </div>
+                </div>
+                <div class="set-block set-no-border">
+                  <div class="set-section-label">Input behavior</div>
+                  <div class="set-row-between set-mb-10">
+                    <span class="set-sub-label">Enable keyboard input</span>
+                    <button type="button" class="msi-switch active" id="swSetEnableKb" role="switch" aria-checked="true"><span class="knob"></span></button>
+                  </div>
+                  <div class="set-row-between set-mb-10">
+                    <span class="set-sub-label">Enable mouse input</span>
+                    <button type="button" class="msi-switch active" id="swSetEnableMouse" role="switch" aria-checked="true"><span class="knob"></span></button>
+                  </div>
+                  <div class="set-row-between set-mb-10">
+                    <div>
+                      <div class="set-sub-label">Lock cursor inside mirror</div>
+                      <div class="set-hint">Released via shortcut key</div>
+                    </div>
+                    <button type="button" class="msi-switch" id="swSetLockCursor" role="switch" aria-checked="false"><span class="knob"></span></button>
+                  </div>
+                  <div class="set-row-between set-mb-12">
+                    <div>
+                      <div class="set-sub-label">Forward every mouse click</div>
+                      <div class="set-hint">Fixes Shift and right-click in games</div>
+                    </div>
+                    <button type="button" class="msi-switch" id="swSetFwdClicks" role="switch" aria-checked="false"><span class="knob"></span></button>
+                  </div>
+                  <div>
+                    <div class="set-row-between">
+                      <span class="set-sub-label">Device pointer speed</span>
+                      <span class="set-val-badge" id="lblPointerSpeedVal">Leave unchanged</span>
+                    </div>
+                    <input type="range" id="setPointerSpeedSlider" class="msi-red-slider set-mt-8" min="-8" max="1" step="1" value="-8" />
+                    <div class="set-slider-ticks"><span style="--pos:0">Unchanged</span><span style="--pos:0.3333">-5</span><span style="--pos:0.6667">-2</span><span style="--pos:0.8889">0</span><span style="--pos:1">+1</span></div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 7. Preferences -->
+              <div id="panePreferences" class="set-pane hidden">
+                <div class="set-block">
+                  <label class="set-field-title set-mb-8">Language</label>
+                  <select id="setLanguage" class="msi-select set-select">
+                    <option value="English (United States)">English (United States)</option>
+                  </select>
+                </div>
+                <div class="set-block">
+                  <div class="set-section-label">Platform &amp; Session</div>
+                  <div class="set-row-between set-mb-10">
+                    <span class="set-sub-label">Turn off device screen while mirroring</span>
+                    <button type="button" class="msi-switch" id="swSetTurnOffScreen" role="switch" aria-checked="false"><span class="knob"></span></button>
+                  </div>
+                  <div class="set-row-between">
+                    <div>
+                      <div class="set-sub-label">Allow MSI App Mirror to connect with Discord</div>
+                      <div class="set-hint">App ID: 1579037416805900391</div>
+                    </div>
+                    <button type="button" class="msi-switch" id="swSetDiscord" role="switch" aria-checked="false"><span class="knob"></span></button>
+                  </div>
+                </div>
+                <div class="set-block">
+                  <div class="set-section-label">ESC key behavior</div>
+                  <div class="set-row-between set-mb-10">
+                    <span class="set-sub-label">Exit fullscreen</span>
+                    <button type="button" class="msi-switch active" id="swSetEscFs" role="switch" aria-checked="true"><span class="knob"></span></button>
+                  </div>
+                  <div class="set-row-between">
+                    <span class="set-sub-label">Unlock mouse cursor</span>
+                    <button type="button" class="msi-switch active" id="swSetEscUnlock" role="switch" aria-checked="true"><span class="knob"></span></button>
+                  </div>
+                </div>
+                <div class="set-block set-no-border">
+                  <div class="set-field-title set-mb-8">Media folder</div>
+                  <div class="set-inline-inputs">
+                    <input type="text" id="setMediaFolder" class="msi-input" readonly placeholder="Default (captures)" />
+                    <button type="button" id="btnBrowseMediaFolder" class="msi-outline-btn">Change folder</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 8. Shortcuts -->
+              <div id="paneShortcuts" class="set-pane hidden">
+                <div class="set-block">
+                  <div class="set-section-label">Window actions</div>
+                  <div class="set-row-between set-mb-8"><span class="set-sub-label">Boss key</span><input type="text" class="msi-keybind" data-sc="bossKey" readonly /></div>
+                  <div class="set-row-between set-mb-8"><span class="set-sub-label">Toggle fullscreen</span><input type="text" class="msi-keybind" data-sc="toggleFullscreen" readonly /></div>
+                  <div class="set-row-between"><span class="set-sub-label">Open settings</span><input type="text" class="msi-keybind" data-sc="openSettings" readonly /></div>
+                </div>
+                <div class="set-block">
+                  <div class="set-section-label">System actions</div>
+                  <div class="set-row-between set-mb-8"><span class="set-sub-label">Increase volume</span><input type="text" class="msi-keybind" data-sc="volumeUp" readonly /></div>
+                  <div class="set-row-between set-mb-8"><span class="set-sub-label">Decrease volume</span><input type="text" class="msi-keybind" data-sc="volumeDown" readonly /></div>
+                  <div class="set-row-between set-mb-8"><span class="set-sub-label">Mute/Unmute</span><input type="text" class="msi-keybind" data-sc="muteUnmute" readonly /></div>
+                  <div class="set-row-between set-mb-8"><span class="set-sub-label">Take screenshot</span><input type="text" class="msi-keybind" data-sc="takeScreenshot" readonly /></div>
+                  <div class="set-row-between"><span class="set-sub-label">Start/stop recording</span><input type="text" class="msi-keybind" data-sc="toggleRecording" readonly /></div>
+                </div>
+                <div class="set-block set-no-border">
+                  <div class="set-section-label">Android actions</div>
+                  <div class="set-row-between set-mb-8"><span class="set-sub-label">Toggle Airplane Mode</span><input type="text" class="msi-keybind" data-sc="toggleAirplane" readonly /></div>
+                  <div class="set-row-between set-mb-8"><span class="set-sub-label">Home</span><input type="text" class="msi-keybind" data-sc="home" readonly /></div>
+                  <div class="set-row-between"><span class="set-sub-label">Back</span><input type="text" class="msi-keybind" data-sc="back" readonly /></div>
+                </div>
+              </div>
+
+              <!-- 9. User data -->
+              <div id="paneUserData" class="set-pane hidden">
+                <div class="set-block">
+                  <div class="set-row-between">
+                    <div>
+                      <div class="set-field-title">File transfer</div>
+                      <div class="set-hint">Send file or drag-and-drop onto window &mdash; Transfers to /sdcard/Download</div>
+                    </div>
+                    <button type="button" id="btnSendFileToDevice" class="msi-grad-btn">Send file to device</button>
+                  </div>
+                </div>
+                <div class="set-block">
+                  <div class="set-row-between">
+                    <div>
+                      <div class="set-field-title">Disk cleanup</div>
+                      <div class="set-hint">Free up space unused by MSI App Mirror so other Windows apps can use it.</div>
+                    </div>
+                    <button type="button" id="btnFreeUpSpace" class="msi-grad-btn">Free up space</button>
+                  </div>
+                </div>
+                <div class="set-block set-no-border">
+                  <div class="set-field-title">Backup and restore</div>
+                  <div class="set-hint set-mb-12">Backup your game controls, custom games, macros, and settings. Restore them anytime.</div>
+                  <div class="set-btn-row-end">
+                    <button type="button" id="btnRestoreBackup" class="msi-outline-btn">Restore backup</button>
+                    <button type="button" id="btnCreateBackup" class="msi-grad-btn">Create backup</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 10. Advanced -->
+              <div id="paneAdvanced" class="set-pane hidden">
+                <div class="set-block">
+                  <div class="set-section-label">Connection &amp; Android Debug Bridge (ADB)</div>
+                  <div class="set-mb-8">
+                    <div class="set-sub-label">Connection mode: <strong>USB (ADB)</strong></div>
+                    <div class="set-hint">Cable with USB debugging enabled &bull; <span id="setDeviceStatus">Waiting for USB ADB device...</span></div>
+                  </div>
+                  <div class="set-row-between set-mb-12">
+                    <span class="set-sub-label">Connect to Android at 127.0.0.1:5555</span>
+                    <button type="button" class="msi-switch" id="swSetConnectLocal" role="switch" aria-checked="false"><span class="knob"></span></button>
+                  </div>
+                  <div class="set-btn-row">
+                    <button type="button" id="btnScanDevices" class="msi-outline-btn">Scan for device</button>
+                    <button type="button" id="btnRestartAdb" class="msi-outline-btn">Restart ADB server</button>
+                  </div>
+                </div>
+
+                <div class="set-block">
+                  <div class="set-section-label">Input debugging</div>
+                  <div class="set-row-between set-mb-10">
+                    <span class="set-sub-label">Show taps on device screen</span>
+                    <button type="button" class="msi-switch" id="swSetShowTouches" role="switch" aria-checked="false"><span class="knob"></span></button>
+                  </div>
+                  <div class="set-row-between">
+                    <span class="set-sub-label">Show pointer location for touch data</span>
+                    <button type="button" class="msi-switch" id="swSetPointerLoc" role="switch" aria-checked="false"><span class="knob"></span></button>
+                  </div>
+                </div>
+
+                <div class="set-block set-no-border">
+                  <div class="set-row-between set-mb-8">
+                    <div class="set-section-label" style="margin-bottom:0;">CLI Diagnostics</div>
+                    <button type="button" id="btnCopyCliPreview" class="msi-outline-btn" style="height:24px;padding:0 10px;font-size:11px;">Copy</button>
+                  </div>
+                  <label class="set-sub-label">Session command preview</label>
+                  <textarea id="setCliPreview" class="msi-cli-preview" rows="3" readonly></textarea>
+                </div>
+              </div>
+
+              <!-- 11. About (Unboxed clean list) -->
+              <div id="paneAbout" class="set-pane hidden">
+                <div class="set-block set-no-border">
+                  <div class="set-field-title set-mb-12">MSI App Mirror</div>
+                  <div class="about-clean-list">
+                    <div class="about-clean-row"><span class="about-k">Version</span><span class="about-v" id="aboutVerStr">v0.1.0</span></div>
+                    <div class="about-clean-row"><span class="about-k">Rendering Engine</span><span class="about-v">Direct3D 11 + Media Foundation DXVA</span></div>
+                    <div class="about-clean-row"><span class="about-k">Streaming Backend</span><span class="about-v">C++20 scrcpy-server USB ADB</span></div>
+                    <div class="about-clean-row"><span class="about-k">GPU Adapter</span><span class="about-v" id="setGpuName">Detecting...</span></div>
+                    <div class="about-clean-row"><span class="about-k">ADB Engine</span><span class="about-v" id="setAdbStatus">Checking...</span></div>
+                  </div>
+                  <div class="set-mt-12">
+                    <button type="button" id="btnCheckUpdates" class="msi-grad-btn">Check for updates</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-footer" id="settingsFooter">
+              <span class="set-footer-note" id="setFooterNote">&#9432; Some changes apply on next session</span>
+              <div class="set-footer-btns">
+                <button type="button" id="btnRestoreShortcuts" class="msi-outline-btn hidden">Restore default</button>
+                <button type="button" id="btnSaveSettings" class="msi-grad-btn">Save changes</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- MSI GAMES HOME LAUNCHER (Left/Center when viewMode === 'home') -->
   <main id="homeLauncher" class="home-launcher">
     <div class="home-header" id="homeHeaderBar">
@@ -485,7 +1035,167 @@
     <button id="btnStopMacroHud" class="msi-grad-btn" style="padding:3px 10px;">Stop &amp; Save</button>
   </div>
 
-  <div id="partialControlsEditor"></div>
+  <!-- FULL-SCREEN CONTROLS EDITOR OVERLAY (MSI App Player #18191C / #E5253A) -->
+  <div id="controlsEditorOverlay" class="ce-overlay hidden">
+    <!-- Viewport Canvas (transparent over live D3D11 phone mirror) -->
+    <div id="controlsEditorCanvas" class="ce-canvas"></div>
+
+    <!-- Aim, pan and shoot Settings Drawer (Keyboard & Mouse exclusively) -->
+    <div id="aimSettingsDrawer" class="ce-aim-drawer hidden" data-hit-region>
+      <div class="ce-drawer-head">
+        <span>Aim, pan and shoot settings</span>
+        <button id="btnCloseAimDrawer" class="chrome-btn"><svg viewBox="0 0 18 18"><path d="M4.5 4.5l9 9M13.5 4.5l-9 9"/></svg></button>
+      </div>
+      <div class="ce-drawer-body">
+        <div class="ce-sec-title">Key bindings</div>
+        <div class="ce-kv-row"><span>Start/Stop</span><input type="text" id="aimStartStopKey" class="ce-input ce-keybind" readonly /></div>
+        <div class="ce-kv-row"><span>Suspend</span><input type="text" id="aimSuspendKey" class="ce-input ce-keybind" readonly /></div>
+        <div class="ce-divider"></div>
+
+        <div class="ce-sec-title">Properties</div>
+        <div class="ce-kv-row"><span>X</span><input type="number" step="0.01" id="aimPropX" class="ce-input no-spin" /></div>
+        <div class="ce-kv-row"><span>Y</span><input type="number" step="0.01" id="aimPropY" class="ce-input no-spin" /></div>
+        <div class="ce-kv-row"><span>Mouse sensitivity X</span><input type="number" step="0.05" id="aimSensX" class="ce-input no-spin" /></div>
+        <div class="ce-kv-row"><span>Mouse sensitivity Y</span><input type="number" step="0.05" id="aimSensY" class="ce-input no-spin" /></div>
+        <div class="ce-kv-row"><span>Tweaks</span><input type="number" id="aimTweaks" class="ce-input no-spin" /></div>
+        <div class="ce-kv-row"><span>Mouse acceleration</span><button type="button" id="swAimAccel" class="msi-switch" role="switch" aria-checked="false"><span class="knob"></span></button></div>
+        <div class="ce-divider"></div>
+
+        <div class="ce-kv-row"><strong>Crosshair</strong><button type="button" id="swAimCrosshair" class="msi-switch" role="switch" aria-checked="false"><span class="knob"></span></button></div>
+        <select id="aimCrosshairStyle" class="msi-select ce-select" style="margin:6px 0;"><option value="Cross">Cross</option><option value="Dot">Dot</option><option value="Circle">Circle</option></select>
+        <div class="ce-kv-row"><span>Size</span><input type="number" id="aimCrossSize" class="ce-input no-spin" min="1" max="20" /></div>
+        <div class="ce-kv-row"><span>Opacity</span><input type="number" id="aimCrossOpacity" class="ce-input no-spin" min="5" max="100" /></div>
+        <div class="ce-kv-row"><span>Color</span><input type="text" id="aimCrossColor" class="ce-input" /></div>
+        <div class="ce-divider"></div>
+
+        <div class="ce-kv-row"><strong>Fire with left click</strong><button type="button" id="swAimFireClick" class="msi-switch active" role="switch" aria-checked="true"><span class="knob"></span></button></div>
+        <div class="ce-red-hint">Place the fire icon in the fire weapon control on the screen</div>
+        <div class="ce-kv-row"><span>Action position X</span><input type="number" step="0.01" id="aimFireX" class="ce-input no-spin" /></div>
+        <div class="ce-kv-row"><span>Action position Y</span><input type="number" step="0.01" id="aimFireY" class="ce-input no-spin" /></div>
+        <div class="ce-kv-row"><span>Action</span><input type="text" class="ce-input" value="LEFT CLICK" readonly /></div>
+        <div class="ce-divider"></div>
+
+        <div class="ce-kv-row"><strong>Look around mode</strong><button type="button" id="swAimLookAround" class="msi-switch" role="switch" aria-checked="false"><span class="knob"></span></button></div>
+        <div class="ce-red-hint">Place the eye icon on the look around control if available</div>
+        <div class="ce-kv-row"><span>Free look position X</span><input type="number" step="0.01" id="aimFreeLookX" class="ce-input no-spin" /></div>
+        <div class="ce-kv-row"><span>Free look position Y</span><input type="number" step="0.01" id="aimFreeLookY" class="ce-input no-spin" /></div>
+        <div class="ce-kv-row"><span>Free look</span><input type="text" id="aimFreeLookKey" class="ce-input ce-keybind" readonly /></div>
+        <div class="ce-divider"></div>
+
+        <div class="ce-kv-row"><strong>Show keys on-screen</strong><button type="button" id="swAimShowKeys" class="msi-switch active" role="switch" aria-checked="true"><span class="knob"></span></button></div>
+      </div>
+      <div class="ce-drawer-foot">
+        <span class="ce-auto-note">&#9432; Changes will be saved automatically</span>
+        <button id="btnDeleteAimNode" class="ce-trash-btn" title="Remove Aim, pan and shoot">&#128465;</button>
+      </div>
+    </div>
+
+    <!-- Script Settings Drawer (matches Aim Settings layout) -->
+    <div id="scriptSettingsDrawer" class="ce-script-drawer hidden" data-hit-region>
+      <div class="ce-drawer-head">
+        <span>Script settings</span>
+        <button id="btnCloseScriptDrawer" class="chrome-btn"><svg viewBox="0 0 18 18"><path d="M4.5 4.5l9 9M13.5 4.5l-9 9"/></svg></button>
+      </div>
+      <div class="ce-drawer-body">
+        <div class="ce-sec-title">Key bindings</div>
+        <div class="ce-kv-row"><span>Keybind</span><input type="text" id="scriptBindKey" class="ce-input ce-keybind" readonly /></div>
+        <div class="ce-divider"></div>
+
+        <div class="ce-sec-title">Properties</div>
+        <div class="ce-kv-row"><span>X</span><input type="number" step="0.01" id="scriptPropX" class="ce-input no-spin" /></div>
+        <div class="ce-kv-row"><span>Y</span><input type="number" step="0.01" id="scriptPropY" class="ce-input no-spin" /></div>
+        <div class="ce-divider"></div>
+
+        <div class="ce-sec-title">Macro script</div>
+        <div class="ce-red-hint">Commands: tap x y, swipe x1 y1 x2 y2 ms, wait ms, loop</div>
+        <textarea id="scriptEditorText" class="ce-script-textarea" style="width:100%;height:160px;margin:0 0 6px 0;" spellcheck="false" placeholder="tap 4.02 59.31&#10;wait 50&#10;tap 9.71 48.28"></textarea>
+        <div class="ce-divider"></div>
+
+        <div class="ce-kv-row"><strong>Show keys on-screen</strong><button type="button" id="swScriptShowKeys" class="msi-switch active" role="switch" aria-checked="true"><span class="knob"></span></button></div>
+      </div>
+      <div class="ce-drawer-foot">
+        <span class="ce-auto-note">&#9432; Changes will be saved automatically</span>
+        <button id="btnDeleteScriptNode" class="ce-trash-btn" title="Remove Script">&#128465;</button>
+      </div>
+    </div>
+
+    <!-- Right-Hand Controls Editor Sidebar (Strict 6-Item 2x3 Grid & Only Import/Export Icons) -->
+    <aside id="controlsEditorSidebar" class="ce-sidebar" data-hit-region>
+      <div class="ce-side-header">
+        <span>Controls editor</span>
+        <button id="btnCloseControlsEditor" class="chrome-btn"><svg viewBox="0 0 18 18"><path d="M4.5 4.5l9 9M13.5 4.5l-9 9"/></svg></button>
+      </div>
+
+      <div class="ce-scheme-row">
+        <span class="ce-scheme-lbl">Control scheme</span>
+        <div class="ce-scheme-tools">
+          <button id="btnCeImportScheme" class="ce-icon-btn" title="Import control scheme">
+            <svg viewBox="0 0 18 18"><path d="M9 2.5v8.2M6 8l3 3 3-3M3 12v3h12v-3"/></svg>
+          </button>
+          <button id="btnCeExportScheme" class="ce-icon-btn" title="Export control scheme">
+            <svg viewBox="0 0 18 18"><path d="M9 10.7V2.5M6 5.2L9 2.2l3 3M3 12v3h12v-3"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="ce-profile-wrap">
+        <button id="btnCeProfileDropdown" class="ce-profile-btn">
+          <span id="ceActiveProfileName">Standard</span>
+          <span>&#9662;</span>
+        </button>
+        <div id="ceProfileMenu" class="ce-profile-menu hidden">
+          <div id="ceProfileList"></div>
+          <button id="btnCeCreateProfile" class="ce-create-profile-btn">+ Create new profile</button>
+        </div>
+      </div>
+
+      <div class="ce-bound-app-row">
+        <span class="ce-bound-lbl">Bound app(s)</span>
+        <button type="button" id="btnBindCurrentApp" class="ce-bind-cur-btn" title="Bind currently open app">+ Current</button>
+      </div>
+      <input type="text" id="ceBoundPackages" class="ce-input ce-bound-input" placeholder="All apps (comma-separated packages)" />
+
+      <div class="ce-palette-head">Add controls</div>
+      <div class="ce-palette-sub">Drag and drop an action on your game screen to assign a key to it.</div>
+
+      <!-- Strict 2x3 Grid: ONLY 6 Widgets (custom pointer drag renders compact circle preview) -->
+      <div class="ce-palette-grid" id="cePaletteGrid">
+        <div class="ce-widget-tile" data-widget="tap">
+          <svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="10.5" stroke="#D5D9E2" stroke-width="1.5" fill="none"/></svg>
+          <span>Tap spot</span>
+        </div>
+        <div class="ce-widget-tile" data-widget="repeat">
+          <svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="11" stroke="#E5253A" stroke-width="1.6" fill="none"/><circle cx="18" cy="18" r="8" stroke="#D5D9E2" stroke-width="1.3" fill="none"/></svg>
+          <span>Repeated tap</span>
+        </div>
+        <div class="ce-widget-tile" data-widget="dpad">
+          <svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="13" stroke="#E5253A" stroke-width="1.5" fill="none"/><polygon points="18,8 21,13 15,13" stroke="#D5D9E2" stroke-width="1.1" fill="none"/><polygon points="18,28 21,23 15,23" stroke="#D5D9E2" stroke-width="1.1" fill="none"/><polygon points="8,18 13,15 13,21" stroke="#D5D9E2" stroke-width="1.1" fill="none"/><polygon points="28,18 23,15 23,21" stroke="#D5D9E2" stroke-width="1.1" fill="none"/></svg>
+          <span>D-pad</span>
+        </div>
+        <div class="ce-widget-tile" data-widget="aim">
+          <svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="10" stroke="#D5D9E2" stroke-width="1.3" fill="none"/><circle cx="18" cy="18" r="3" stroke="#E5253A" stroke-width="1.6" fill="none"/><path d="M18 4v6M18 26v6M4 18h6M26 18h6" stroke="#D5D9E2" stroke-width="1.4"/></svg>
+          <span>Aim, pan and shoot</span>
+        </div>
+        <div class="ce-widget-tile" data-widget="freelook">
+          <svg viewBox="0 0 36 36"><path d="M6 18s5-8 12-8 12 8 12 8-5 8-12 8-12-8-12-8z" stroke="#D5D9E2" stroke-width="1.4" fill="none"/><circle cx="18" cy="18" r="3.2" stroke="#E5253A" stroke-width="1.6" fill="none"/></svg>
+          <span>Free look</span>
+        </div>
+        <div class="ce-widget-tile" data-widget="script">
+          <svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="11" stroke="#D5D9E2" stroke-width="1.4" fill="none"/><path d="M15 14l-3.5 4 3.5 4M21 14l3.5 4-3.5 4M19 13l-2 10" stroke="#E5253A" stroke-width="1.5" fill="none"/></svg>
+          <span>Script</span>
+        </div>
+      </div>
+
+      <div class="ce-side-footer">
+        <div class="ce-footer-cap">Current configuration actions</div>
+        <div class="ce-footer-btns">
+          <button id="btnCeReset" class="ce-foot-btn">Reset</button>
+          <button id="btnCeSave" class="msi-grad-btn ce-foot-save">Save</button>
+        </div>
+      </div>
+    </aside>
+  </div>
+
   <!-- AIM CROSSHAIR & ON-SCREEN KEYMAP BADGES -->
   <div id="hudAimCrosshair" class="hud-aim-crosshair hidden"></div>
   <div id="hudKeyBadges" class="hud-key-badges hidden"></div>
@@ -498,12 +1208,6 @@
 
   <input type="file" id="hiddenMacroFileInput" accept=".json" class="hidden" />
   <input type="file" id="hiddenSchemeFileInput" accept=".json" class="hidden" />
-  <script src="js/core.js"></script>
-  <script src="js/macros.js"></script>
-  <script src="js/apps_home.js"></script>
-  <script src="js/sidebar_popovers.js"></script>
-  <script src="js/controls_editor.js"></script>
-  <script src="js/settings_modal.js"></script>
-  <script src="js/main.js"></script>
+  <script src="app.js"></script>
 </body>
 </html>
