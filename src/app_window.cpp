@@ -161,7 +161,7 @@ json::Value DefaultSettingsJson() {
     s["maxSize"] = 1920; // 0 = Automatic
     s["screenOrientation"] = "auto"; // auto, 0, 90, 180, 270
     s["customWidth"] = 0;
-    s["customHeight"] = 1920;
+    s["customHeight"] = 0;
     s["pixelDensity"] = 0; // 0 = default, 160, 240, 320, or custom
     s["cursorStyle"] = "msi"; // system, msi
     // 3. Graphics & Stream
@@ -382,7 +382,7 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow, bool selfTestMode, con
     wcOv.lpfnWndProc = OverlayWndProc;
     wcOv.hInstance = hInstance;
     wcOv.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wcOv.hbrBackground = CreateSolidBrush(RGB(0, 0, 0));
+    wcOv.hbrBackground = nullptr;
     wcOv.lpszClassName = L"MSIAppMirrorOverlayWnd";
     RegisterClassExW(&wcOv);
 
@@ -449,8 +449,11 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow, bool selfTestMode, con
     // Owned borderless popup HWND for WebView2 chrome + popovers/modals with hole-punched center HRGN
     POINT clientTL{0, 0};
     ClientToScreen(m_hwnd, &clientTL);
+#ifndef WS_EX_NOREDIRECTIONBITMAP
+#define WS_EX_NOREDIRECTIONBITMAP 0x00200000L
+#endif
     m_overlayHwnd = CreateWindowExW(
-        0,
+        WS_EX_NOREDIRECTIONBITMAP,
         L"MSIAppMirrorOverlayWnd",
         L"MSIAppMirrorChrome",
         WS_POPUP | WS_CLIPCHILDREN,
@@ -886,7 +889,7 @@ void AppWindow::SyncOverlayBoundsAndRegion() {
     }
 
     // Build exact HRGN for WebView2 overlay so D3D11 viewport has zero occlusion & direct Win32 input
-    if (m_modalCoversAll) {
+    if (m_modalCoversAll || m_controlsEditorOpen) {
         HRGN fullRgn = CreateRectRgn(0, 0, clientW, clientH);
         SetWindowRgn(m_overlayHwnd, fullRgn, TRUE);
         SyncHudOverlay();
@@ -959,7 +962,36 @@ void AppWindow::SyncHudOverlay() {
     bool showBadges = !m_controlsEditorOpen && gcEnabled && m_onScreenControls;
     bool showCrosshair = !m_controlsEditorOpen && gcEnabled && aim.enabled && aim.crosshair;
     if (!showEditorAimZone && !showBadges && !showCrosshair) {
-        ShowWindow(m_hudHwnd, SW_HIDE);
+        // Keep WS_EX_LAYERED window shown with 0-alpha content to avoid Win32 hide/unhide stale surface quirks
+        HDC screenDc = GetDC(nullptr);
+        HDC memDc = CreateCompatibleDC(screenDc);
+        BITMAPV5HEADER bi{};
+        bi.bV5Size = sizeof(BITMAPV5HEADER);
+        bi.bV5Width = 1;
+        bi.bV5Height = -1;
+        bi.bV5Planes = 1;
+        bi.bV5BitCount = 32;
+        bi.bV5Compression = BI_BITFIELDS;
+        bi.bV5RedMask = 0x00FF0000;
+        bi.bV5GreenMask = 0x0000FF00;
+        bi.bV5BlueMask = 0x000000FF;
+        bi.bV5AlphaMask = 0xFF000000;
+        uint32_t* bits = nullptr;
+        HBITMAP dib = CreateDIBSection(screenDc, reinterpret_cast<BITMAPINFO*>(&bi), DIB_RGB_COLORS, reinterpret_cast<void**>(&bits), nullptr, 0);
+        if (dib && bits) {
+            bits[0] = 0;
+            HGDIOBJ oldBmp = SelectObject(memDc, dib);
+            POINT ptDst{m_currentViewportRect.left, m_currentViewportRect.top};
+            ClientToScreen(m_hwnd, &ptDst);
+            POINT ptSrc{0, 0};
+            SIZE szWnd{1, 1};
+            BLENDFUNCTION bf{AC_SRC_OVER, 0, 0, AC_SRC_ALPHA};
+            UpdateLayeredWindow(m_hudHwnd, screenDc, &ptDst, &szWnd, memDc, &ptSrc, 0, &bf, ULW_ALPHA);
+            SelectObject(memDc, oldBmp);
+        }
+        if (dib) DeleteObject(dib);
+        DeleteDC(memDc);
+        ReleaseDC(nullptr, screenDc);
         return;
     }
 
@@ -1178,12 +1210,31 @@ void AppWindow::BroadcastFullState() {
     state["mirrorDockTop"] = m_mirrorDockLogicalTop;
     state["mirrorDockHeight"] = m_mirrorDockLogicalH;
     double dpr = static_cast<double>(m_dpi) / 96.0;
+    double vpX = static_cast<double>(m_currentViewportRect.left);
+    double vpY = static_cast<double>(m_currentViewportRect.top);
+    double vpW = static_cast<double>(m_currentViewportRect.right - m_currentViewportRect.left);
+    double vpH = static_cast<double>(m_currentViewportRect.bottom - m_currentViewportRect.top);
+    double activeX = vpX, activeY = vpY, activeW = vpW, activeH = vpH;
+    uint32_t activeVidW = m_renderer ? m_renderer->GetVideoWidth() : 0;
+    uint32_t activeVidH = m_renderer ? m_renderer->GetVideoHeight() : 0;
+    if (activeVidW > 0 && activeVidH > 0 && vpW > 0.0 && vpH > 0.0) {
+        double vidAspect = static_cast<double>(activeVidW) / static_cast<double>(activeVidH);
+        double vpAspect = vpW / vpH;
+        if (vpAspect > vidAspect) {
+            activeW = vpH * vidAspect;
+            activeX = vpX + (vpW - activeW) * 0.5;
+        } else {
+            activeH = vpW / vidAspect;
+            activeY = vpY + (vpH - activeH) * 0.5;
+        }
+    }
     json::Object vpObj;
-    vpObj["x"] = static_cast<double>(m_currentViewportRect.left) / dpr;
-    vpObj["y"] = static_cast<double>(m_currentViewportRect.top) / dpr;
-    vpObj["w"] = static_cast<double>(m_currentViewportRect.right - m_currentViewportRect.left) / dpr;
-    vpObj["h"] = static_cast<double>(m_currentViewportRect.bottom - m_currentViewportRect.top) / dpr;
+    vpObj["x"] = activeX / dpr;
+    vpObj["y"] = activeY / dpr;
+    vpObj["w"] = activeW / dpr;
+    vpObj["h"] = activeH / dpr;
     state["vpRect"] = std::move(vpObj);
+    state["videoResets"] = m_session ? static_cast<int>(m_session->GetVideoResetCount()) : 0;
     state["appsLoading"] = m_appsLoading;
     state["settings"] = m_settings;
     state["batteryLevel"] = m_batteryLevel;
@@ -2206,7 +2257,7 @@ void AppWindow::HandleWebMessage(const json::Value& msg) {
         }
     } else if (type == "reset_display_size") {
         m_settings["customWidth"] = 0;
-        m_settings["customHeight"] = 1920;
+        m_settings["customHeight"] = 0;
         m_settings["pixelDensity"] = 0;
         SaveSettings();
         std::string serial = m_session ? m_session->GetActiveSerial() : "";
@@ -2617,6 +2668,9 @@ LRESULT CALLBACK AppWindow::ViewportWndProc(HWND hwnd, UINT msg, WPARAM wParam, 
 }
 
 LRESULT CALLBACK AppWindow::OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (msg == WM_ERASEBKGND) {
+        return 1; // Transparent DComp WebView2 host; never paint solid black background
+    }
     if (msg == WM_CLOSE) {
         return 0; // Lifecycle owned by main window
     }
@@ -2738,7 +2792,9 @@ LRESULT AppWindow::HandleMainMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                             int workW = mi.rcWork.right - mi.rcWork.left;
                             int workH = mi.rcWork.bottom - mi.rcWork.top;
                             RECT curRc{};
-                            GetWindowRect(m_hwnd, &curRc);
+                            if (FAILED(DwmGetWindowAttribute(m_hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &curRc, sizeof(curRc)))) {
+                                GetWindowRect(m_hwnd, &curRc);
+                            }
                             int cx = (curRc.left + curRc.right) / 2;
                             int cy = (curRc.top + curRc.bottom) / 2;
 
@@ -2841,7 +2897,9 @@ LRESULT AppWindow::HandleMainMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 BYTE rawBuf[256];
                 if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lParam), RID_INPUT, rawBuf, &dwSize, sizeof(RAWINPUTHEADER)) == dwSize) {
                     auto* raw = reinterpret_cast<RAWINPUT*>(rawBuf);
-                    if (raw->header.dwType == RIM_TYPEMOUSE && m_input) {
+                    if (raw->header.dwType == RIM_TYPEMOUSE && m_input &&
+                        (raw->data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE) == 0 &&
+                        (raw->data.mouse.lLastX != 0 || raw->data.mouse.lLastY != 0)) {
                         m_input->OnRawMouseDelta(m_viewportHwnd, raw->data.mouse.lLastX, raw->data.mouse.lLastY);
                     }
                 }
@@ -2879,9 +2937,19 @@ LRESULT AppWindow::HandleMainMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             break;
         }
-        case WM_KILLFOCUS: {
+        case WM_SETCURSOR: {
             if (m_input && m_input->IsMouseAimLocked()) {
-                m_input->SetMouseAimLock(m_viewportHwnd, false);
+                SetCursor(nullptr);
+                return TRUE;
+            }
+            break;
+        }
+        case WM_KILLFOCUS: {
+            HWND newFocus = reinterpret_cast<HWND>(wParam);
+            if (newFocus != m_hwnd && newFocus != m_viewportHwnd && newFocus != m_hudHwnd) {
+                if (m_input && m_input->IsMouseAimLocked()) {
+                    m_input->SetMouseAimLock(m_viewportHwnd, false);
+                }
             }
             break;
         }
@@ -3064,9 +3132,15 @@ LRESULT AppWindow::HandleMainMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
 LRESULT AppWindow::HandleViewportMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
         case WM_SETCURSOR: {
-            if (LOWORD(lParam) == HTCLIENT && m_settings["cursorStyle"].asString("msi") == "msi" && m_msiRedCursor) {
-                SetCursor(m_msiRedCursor);
-                return TRUE;
+            if (LOWORD(lParam) == HTCLIENT) {
+                if (m_input && m_input->IsMouseAimLocked()) {
+                    SetCursor(nullptr);
+                    return TRUE;
+                }
+                if (m_settings["cursorStyle"].asString("msi") == "msi" && m_msiRedCursor) {
+                    SetCursor(m_msiRedCursor);
+                    return TRUE;
+                }
             }
             break;
         }

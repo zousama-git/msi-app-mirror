@@ -60,9 +60,11 @@ public final class Server {
     private static final int MSG_SET_DISPLAY_POWER = 10;
     private static final int MSG_ROTATE_DEVICE = 11;
     private static final int MSG_REQUEST_KEYFRAME = 12;
+    private static final int MSG_RESET_VIDEO = 17;
 
     private static volatile IBinder sBuiltInDisplayToken = null;
     private static volatile MediaCodec sActiveCodec = null;
+    private static final AtomicBoolean VIDEO_RESET_REQUESTED = new AtomicBoolean(false);
 
     private static final int MAX_POINTERS = 16;
 
@@ -328,86 +330,181 @@ public final class Server {
         return null;
     }
 
+    private static void destroyDisplaySurfaceBinder(IBinder displayToken) {
+        if (displayToken == null) return;
+        try {
+            Class<?> scClass = Class.forName("android.view.SurfaceControl");
+            scClass.getMethod("destroyDisplay", IBinder.class).invoke(null, displayToken);
+            return;
+        } catch (Throwable ignored) {}
+        try {
+            Class<?> clf = Class.forName("com.android.internal.os.ClassLoaderFactory");
+            Method createCl = clf.getDeclaredMethod(
+                    "createClassLoader",
+                    String.class, String.class, String.class, ClassLoader.class, int.class, boolean.class, String.class);
+            createCl.setAccessible(true);
+            ClassLoader cl = (ClassLoader) createCl.invoke(
+                    null, "/system/framework/services.jar", null, null, ClassLoader.getSystemClassLoader(), 0, true, null);
+            Class<?> dcClass = cl.loadClass("com.android.server.display.DisplayControl");
+            dcClass.getMethod("destroyDisplay", IBinder.class).invoke(null, displayToken);
+        } catch (Throwable ignored) {}
+    }
+
+    private static void registerDisplayChangeListener() {
+        try {
+            Context ctx = getShellContext();
+            if (ctx == null) return;
+            android.os.Handler handler = new android.os.Handler(Looper.getMainLooper());
+            if (Build.VERSION.SDK_INT >= 34) {
+                try {
+                    Class<?> wmClass = Class.forName("android.view.WindowManagerGlobal");
+                    Object wms = wmClass.getMethod("getWindowManagerService").invoke(null);
+                    Class<?> listenerClass = Class.forName("android.view.IDisplayWindowListener");
+                    Object proxy = java.lang.reflect.Proxy.newProxyInstance(
+                            listenerClass.getClassLoader(),
+                            new Class<?>[]{listenerClass},
+                            (p, method, args) -> {
+                                String name = method.getName();
+                                if ("onDisplayConfigurationChanged".equals(name) || "onDisplayAdded".equals(name)) {
+                                    VIDEO_RESET_REQUESTED.set(true);
+                                }
+                                return null;
+                            });
+                    wms.getClass().getMethod("registerDisplayWindowListener", listenerClass).invoke(wms, proxy);
+                    return;
+                } catch (Throwable ignored) {}
+            }
+            android.hardware.display.DisplayManager dm =
+                    (android.hardware.display.DisplayManager) ctx.getSystemService(Context.DISPLAY_SERVICE);
+            if (dm != null) {
+                dm.registerDisplayListener(new android.hardware.display.DisplayManager.DisplayListener() {
+                    @Override public void onDisplayAdded(int displayId) {}
+                    @Override public void onDisplayRemoved(int displayId) {}
+                    @Override public void onDisplayChanged(int displayId) {
+                        if (displayId == 0) {
+                            VIDEO_RESET_REQUESTED.set(true);
+                        }
+                    }
+                }, handler);
+            }
+        } catch (Throwable ignored) {}
+    }
+
     private static void streamDisplayH264(DataOutputStream out, int bitRate, int maxFps) throws Exception {
-        MediaFormat format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, sVideoWidth, sVideoHeight);
-        format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
-        format.setInteger(MediaFormat.KEY_BIT_RATE, bitRate);
-        format.setInteger(MediaFormat.KEY_FRAME_RATE, maxFps > 0 ? maxFps : 60);
-        format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
-        format.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000L);
-        if (Build.VERSION.SDK_INT >= 29 && maxFps > 0) {
-            format.setFloat("max-fps-to-encoder", (float) maxFps);
-        }
-        if (Build.VERSION.SDK_INT >= 30) {
-            format.setInteger("low-latency", 1);
-        }
+        registerDisplayChangeListener();
+        final int[] fallbackSizes = {0, 1920, 1600, 1280, 1024, 800};
 
-        MediaCodec codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
-        codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
-        Surface inputSurface = codec.createInputSurface();
+        while (RUNNING.get()) {
+            VIDEO_RESET_REQUESTED.set(false);
+            queryDisplayDimensions(sMaxSize);
 
-        IBinder displayBinder = null;
-        try {
-            displayBinder = createDisplaySurfaceBinder();
-            attachSurfaceToDisplay(displayBinder, inputSurface);
-        } catch (Throwable t) {
-            createVirtualDisplayFallback(inputSurface);
-        }
+            MediaCodec codec = null;
+            Surface inputSurface = null;
+            IBinder displayBinder = null;
 
-        codec.start();
-        sActiveCodec = codec;
-        MediaCodec.BufferInfo bufferInfo = new MediaCodec.BufferInfo();
-        byte[] transferBuf = new byte[256 * 1024];
-
-        try {
-            long lastDisplayCheck = 0;
-            while (RUNNING.get()) {
-                long nowMs = SystemClock.uptimeMillis();
-                if (nowMs - lastDisplayCheck > 300) {
-                    lastDisplayCheck = nowMs;
-                    int prevW = sDisplayWidth;
-                    int prevH = sDisplayHeight;
-                    queryDisplayDimensions(sMaxSize);
-                    if (sDisplayWidth != prevW || sDisplayHeight != prevH) {
-                        // Orientation changed (e.g. Portrait <-> Landscape for gaming): restart stream cleanly
-                        RUNNING.set(false);
-                        break;
+            int baseMaxSize = sMaxSize;
+            for (int fb : fallbackSizes) {
+                if (fb > 0 && baseMaxSize > 0 && fb >= baseMaxSize) continue;
+                int tryMaxSize = (fb == 0) ? baseMaxSize : fb;
+                queryDisplayDimensions(tryMaxSize);
+                try {
+                    MediaFormat format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, sVideoWidth, sVideoHeight);
+                    format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
+                    format.setInteger(MediaFormat.KEY_BIT_RATE, bitRate);
+                    format.setInteger(MediaFormat.KEY_FRAME_RATE, maxFps > 0 ? maxFps : 60);
+                    format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
+                    format.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000L);
+                    if (Build.VERSION.SDK_INT >= 29 && maxFps > 0) {
+                        format.setFloat("max-fps-to-encoder", (float) maxFps);
                     }
-                }
-                int outIndex = codec.dequeueOutputBuffer(bufferInfo, 50_000L);
-                if (outIndex >= 0) {
-                    ByteBuffer encoded = codec.getOutputBuffer(outIndex);
-                    if (encoded != null && bufferInfo.size > 0) {
-                        encoded.position(bufferInfo.offset);
-                        encoded.limit(bufferInfo.offset + bufferInfo.size);
-
-                        long ptsAndFlags = bufferInfo.presentationTimeUs & 0x3FFFFFFFFFFFFFFFL;
-                        if ((bufferInfo.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
-                            ptsAndFlags |= PACKET_FLAG_CONFIG;
-                        } else if ((bufferInfo.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0) {
-                            ptsAndFlags |= PACKET_FLAG_KEY_FRAME;
-                        }
-
-                        if (transferBuf.length < bufferInfo.size) {
-                            transferBuf = new byte[bufferInfo.size];
-                        }
-                        encoded.get(transferBuf, 0, bufferInfo.size);
-
-                        out.writeLong(ptsAndFlags);
-                        out.writeInt(bufferInfo.size);
-                        out.write(transferBuf, 0, bufferInfo.size);
-                        out.flush();
+                    if (Build.VERSION.SDK_INT >= 30) {
+                        format.setInteger("low-latency", 1);
                     }
-                    codec.releaseOutputBuffer(outIndex, false);
+
+                    codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
+                    codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                    inputSurface = codec.createInputSurface();
+                    codec.start();
+                    break;
+                } catch (Throwable t) {
+                    System.err.println("scrcpy-encoder init failed at " + sVideoWidth + "x" + sVideoHeight + ": " + t);
+                    if (codec != null) {
+                        try { codec.release(); } catch (Throwable ignored) {}
+                        codec = null;
+                    }
+                    if (inputSurface != null) {
+                        try { inputSurface.release(); } catch (Throwable ignored) {}
+                        inputSurface = null;
+                    }
                 }
             }
-        } finally {
-            RUNNING.set(false);
-            try { codec.stop(); } catch (Throwable ignored) {}
-            try { codec.release(); } catch (Throwable ignored) {}
-            try { inputSurface.release(); } catch (Throwable ignored) {}
-            System.exit(0);
+
+            if (codec == null || inputSurface == null) {
+                throw new IllegalStateException("Failed to initialize any H.264 encoder");
+            }
+
+            try {
+                displayBinder = createDisplaySurfaceBinder();
+                attachSurfaceToDisplay(displayBinder, inputSurface);
+            } catch (Throwable t) {
+                createVirtualDisplayFallback(inputSurface);
+            }
+
+            sActiveCodec = codec;
+            MediaCodec.BufferInfo bufferInfo = new MediaCodec.BufferInfo();
+            byte[] transferBuf = new byte[256 * 1024];
+
+            try {
+                long lastDisplayCheck = 0;
+                while (RUNNING.get() && !VIDEO_RESET_REQUESTED.get()) {
+                    long nowMs = SystemClock.uptimeMillis();
+                    if (nowMs - lastDisplayCheck > 300) {
+                        lastDisplayCheck = nowMs;
+                        int prevW = sDisplayWidth;
+                        int prevH = sDisplayHeight;
+                        queryDisplayDimensions(sMaxSize);
+                        if (sDisplayWidth != prevW || sDisplayHeight != prevH) {
+                            // Orientation or geometry changed: restart encoder in-place without dropping control socket
+                            VIDEO_RESET_REQUESTED.set(true);
+                            break;
+                        }
+                    }
+                    int outIndex = codec.dequeueOutputBuffer(bufferInfo, 50_000L);
+                    if (outIndex >= 0) {
+                        ByteBuffer encoded = codec.getOutputBuffer(outIndex);
+                        if (encoded != null && bufferInfo.size > 0) {
+                            encoded.position(bufferInfo.offset);
+                            encoded.limit(bufferInfo.offset + bufferInfo.size);
+
+                            long ptsAndFlags = bufferInfo.presentationTimeUs & 0x3FFFFFFFFFFFFFFFL;
+                            if ((bufferInfo.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
+                                ptsAndFlags |= PACKET_FLAG_CONFIG;
+                            } else if ((bufferInfo.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0) {
+                                ptsAndFlags |= PACKET_FLAG_KEY_FRAME;
+                            }
+
+                            if (transferBuf.length < bufferInfo.size) {
+                                transferBuf = new byte[bufferInfo.size];
+                            }
+                            encoded.get(transferBuf, 0, bufferInfo.size);
+
+                            out.writeLong(ptsAndFlags);
+                            out.writeInt(bufferInfo.size);
+                            out.write(transferBuf, 0, bufferInfo.size);
+                            out.flush();
+                        }
+                        codec.releaseOutputBuffer(outIndex, false);
+                    }
+                }
+            } finally {
+                sActiveCodec = null;
+                try { codec.stop(); } catch (Throwable ignored) {}
+                try { codec.release(); } catch (Throwable ignored) {}
+                try { inputSurface.release(); } catch (Throwable ignored) {}
+                destroyDisplaySurfaceBinder(displayBinder);
+            }
         }
+        System.exit(0);
     }
 
     // Multi-touch state tracker for up to 16 simultaneous gaming touch pointers
@@ -421,6 +518,7 @@ public final class Server {
 
     private static final PointerSlot[] SLOTS = new PointerSlot[MAX_POINTERS];
     private static long sDownTime = 0L;
+    private static long sLastEventTime = 0L;
 
     static {
         for (int i = 0; i < MAX_POINTERS; ++i) {
@@ -511,18 +609,29 @@ public final class Server {
             }
         }
 
-        long now = SystemClock.uptimeMillis();
+        long rawNow = SystemClock.uptimeMillis();
+        long eventTime = Math.max(rawNow, sLastEventTime);
+        if (effectiveAction != MotionEvent.ACTION_MOVE && eventTime == sLastEventTime) {
+            eventTime = sLastEventTime + 1;
+        }
+        sLastEventTime = eventTime;
+
         int finalAction = effectiveAction;
+        boolean resetDownTime = false;
         if (effectiveAction == MotionEvent.ACTION_DOWN) {
             if (pointerCount == 1) {
-                sDownTime = now;
+                sDownTime = eventTime;
                 finalAction = MotionEvent.ACTION_DOWN;
             } else {
+                if (sDownTime <= 0 || sDownTime > eventTime) {
+                    sDownTime = eventTime;
+                }
                 finalAction = MotionEvent.ACTION_POINTER_DOWN | (actionPointerIndex << MotionEvent.ACTION_POINTER_INDEX_SHIFT);
             }
-        } else if (effectiveAction == MotionEvent.ACTION_UP) {
+        } else if (effectiveAction == MotionEvent.ACTION_UP || effectiveAction == MotionEvent.ACTION_CANCEL) {
             if (pointerCount == 1) {
-                finalAction = MotionEvent.ACTION_UP;
+                finalAction = (effectiveAction == MotionEvent.ACTION_CANCEL) ? MotionEvent.ACTION_CANCEL : MotionEvent.ACTION_UP;
+                resetDownTime = true;
             } else {
                 finalAction = MotionEvent.ACTION_POINTER_UP | (actionPointerIndex << MotionEvent.ACTION_POINTER_INDEX_SHIFT);
             }
@@ -532,8 +641,8 @@ public final class Server {
         }
 
         MotionEvent ev = MotionEvent.obtain(
-                sDownTime > 0 ? sDownTime : now,
-                now,
+                sDownTime > 0 ? sDownTime : eventTime,
+                eventTime,
                 finalAction,
                 pointerCount,
                 props,
@@ -548,6 +657,9 @@ public final class Server {
                 0);
         injectEvent(ev);
         ev.recycle();
+        if (resetDownTime) {
+            sDownTime = 0L;
+        }
     }
 
     private static void injectScroll(int x, int y, int screenW, int screenH, float hScroll, float vScroll) {
@@ -688,6 +800,10 @@ public final class Server {
                                 c.setParameters(p);
                             }
                         } catch (Throwable ignored) {}
+                        break;
+                    }
+                    case MSG_RESET_VIDEO: {
+                        VIDEO_RESET_REQUESTED.set(true);
                         break;
                     }
                     default:

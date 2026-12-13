@@ -199,8 +199,8 @@ ControlProfile InputEngine::MakeDefaultStandardProfile() {
     p.aim.sensX = 1.30f;
     p.aim.sensY = 1.70f;
     p.aim.fireEnabled = true;
-    p.aim.fireX = 0.8242f;
-    p.aim.fireY = 0.7898f;
+    p.aim.fireX = 0.1218f;
+    p.aim.fireY = 0.4683f;
     p.taps = {
         {"ff_1",  "tap",    '2',          "2",            0.8943f, 0.1465f, 5, "", true, 20, false},
         {"ff_2",  "tap",    '3',          "3",            0.9364f, 0.1478f, 5, "", true, 21, false},
@@ -697,29 +697,33 @@ void InputEngine::ExecuteScriptText(const std::string& scriptText) {
     }).detach();
 }
 
-static void ComputeAimZoneBounds(float zoneX, float zoneY, float zoneW, float zoneH,
-                                 const AimPanShootConfig& cfg,
-                                 float& anchorX, float& anchorY,
-                                 float& minX, float& maxX,
-                                 float& minY, float& maxY) {
-    float zx = std::clamp(zoneX, 0.0f, 0.90f);
-    float zy = std::clamp(zoneY, 0.0f, 0.90f);
-    float zw = std::clamp(zoneW, 0.08f, 1.0f - zx);
-    float zh = std::clamp(zoneH, 0.08f, 1.0f - zy);
-    minX = std::clamp(zx + 0.01f, 0.01f, 0.96f);
-    maxX = std::clamp(zx + zw - 0.01f, minX + 0.04f, 0.99f);
-    minY = std::clamp(zy + 0.01f, 0.01f, 0.96f);
-    maxY = std::clamp(zy + zh - 0.01f, minY + 0.04f, 0.99f);
-    float midX = (minX + maxX) * 0.5f;
-    float midY = (minY + maxY) * 0.5f;
-    anchorX = (cfg.x >= minX && cfg.x <= maxX) ? cfg.x : midX;
-    anchorY = (cfg.y >= minY && cfg.y <= maxY) ? cfg.y : midY;
+static int64_t NowQpcMs() {
+    static LARGE_INTEGER s_freq = []() {
+        LARGE_INTEGER f{};
+        QueryPerformanceFrequency(&f);
+        return f;
+    }();
+    LARGE_INTEGER now{};
+    QueryPerformanceCounter(&now);
+    return (now.QuadPart * 1000LL) / std::max<LONGLONG>(1, s_freq.QuadPart);
+}
+
+static void GetSafeAimAnchorPx(const AimPanShootConfig& cfg, int32_t sw, int32_t sh, float& outX, float& outY) {
+    float nx = (cfg.x >= 0.55f && cfg.x <= 0.80f) ? cfg.x : 0.65f;
+    float ny = (cfg.y >= 0.30f && cfg.y <= 0.70f) ? cfg.y : 0.50f;
+    outX = nx * static_cast<float>(std::max<int32_t>(1, sw));
+    outY = ny * static_cast<float>(std::max<int32_t>(1, sh));
 }
 
 void InputEngine::SetMouseAimLock(HWND viewportHwnd, bool locked) {
     if (m_mouseAimLocked.load() == locked) return;
     m_mouseAimLocked.store(locked);
     if (locked && viewportHwnd) {
+        HWND rootHwnd = GetAncestor(viewportHwnd, GA_ROOT);
+        if (rootHwnd) {
+            SetForegroundWindow(rootHwnd);
+            SetFocus(rootHwnd);
+        }
         RECT rc{};
         GetClientRect(viewportHwnd, &rc);
         POINT tl{rc.left, rc.top}, br{rc.right, rc.bottom};
@@ -728,23 +732,45 @@ void InputEngine::SetMouseAimLock(HWND viewportHwnd, bool locked) {
         SetCursorPos((tl.x + br.x) / 2, (tl.y + br.y) / 2);
         RECT clip{tl.x + 8, tl.y + 8, br.x - 8, br.y - 8};
         ClipCursor(&clip);
-        ShowCursor(FALSE);
-        float minX, maxX, minY, maxY;
-        ComputeAimZoneBounds(m_aimZoneX, m_aimZoneY, m_aimZoneW, m_aimZoneH,
-                             m_aimConfig, m_aimCursorX, m_aimCursorY, minX, maxX, minY, maxY);
-        SendNormalizedTouch(kActionDown, kPointerMouseAim, m_aimCursorX, m_aimCursorY);
+        while (ShowCursor(FALSE) >= 0) {}
+
+        int32_t sw = (m_session && m_session->GetScreenWidth() > 0) ? m_session->GetScreenWidth() : 1920;
+        int32_t sh = (m_session && m_session->GetScreenHeight() > 0) ? m_session->GetScreenHeight() : 856;
+        GetSafeAimAnchorPx(m_aimConfig, sw, sh, m_aimPxX, m_aimPxY);
+        m_aimLastSendQpc = NowQpcMs();
+        m_aimPendingDx = 0.0f;
+        m_aimPendingDy = 0.0f;
+        if (m_session && m_session->IsConnected()) {
+            m_session->SendTouchEvent(kActionDown, kPointerMouseAim,
+                static_cast<int32_t>(std::lround(m_aimPxX)),
+                static_cast<int32_t>(std::lround(m_aimPxY)), 0xFFFF);
+        }
         m_aimTouchActive = true;
     } else {
         ClipCursor(nullptr);
-        ShowCursor(TRUE);
+        while (ShowCursor(TRUE) < 0) {}
         if (m_leftMouseDown) {
             ReleaseCapture();
-            SendNormalizedTouch(kActionUp, kPointerFireTap, m_aimConfig.fireX, m_aimConfig.fireY);
+            if (m_session && m_session->IsConnected()) {
+                if (m_aimConfig.fireX >= 0.50f) {
+                    m_session->SendTouchEvent(kActionUp, kPointerFireTap,
+                        static_cast<int32_t>(std::lround(m_aimPxX)),
+                        static_cast<int32_t>(std::lround(m_aimPxY)), 0);
+                } else {
+                    SendNormalizedTouch(kActionUp, kPointerFireTap, m_aimConfig.fireX, m_aimConfig.fireY);
+                }
+            }
             m_leftMouseDown = false;
         }
         if (m_aimTouchActive) {
-            SendNormalizedTouch(kActionUp, kPointerMouseAim, m_aimCursorX, m_aimCursorY);
+            if (m_session && m_session->IsConnected()) {
+                m_session->SendTouchEvent(kActionUp, kPointerMouseAim,
+                    static_cast<int32_t>(std::lround(m_aimPxX)),
+                    static_cast<int32_t>(std::lround(m_aimPxY)), 0);
+            }
             m_aimTouchActive = false;
+            m_aimPendingDx = 0.0f;
+            m_aimPendingDy = 0.0f;
         }
     }
 }
@@ -756,9 +782,31 @@ void InputEngine::OnMouseDown(HWND viewportHwnd, int x, int y, bool rightButton)
     }
 
     if (m_mouseAimLocked.load() && m_aimConfig.fireEnabled) {
-        SetCapture(viewportHwnd);
         m_leftMouseDown = true;
-        SendNormalizedTouch(kActionDown, kPointerFireTap, m_aimConfig.fireX, m_aimConfig.fireY);
+        if (m_aimConfig.fireX >= 0.50f) {
+            // Right Fire button steals camera focus in Free Fire: cleanly hand off to kPointerFireTap
+            if (m_aimTouchActive && m_session && m_session->IsConnected()) {
+                m_session->SendTouchEvent(kActionUp, kPointerMouseAim,
+                    static_cast<int32_t>(std::lround(m_aimPxX)),
+                    static_cast<int32_t>(std::lround(m_aimPxY)), 0);
+                m_aimTouchActive = false;
+            }
+            int32_t sw = (m_session && m_session->GetScreenWidth() > 0) ? m_session->GetScreenWidth() : 1920;
+            int32_t sh = (m_session && m_session->GetScreenHeight() > 0) ? m_session->GetScreenHeight() : 856;
+            m_aimPxX = m_aimConfig.fireX * static_cast<float>(sw);
+            m_aimPxY = m_aimConfig.fireY * static_cast<float>(sh);
+            m_aimPendingDx = 0.0f;
+            m_aimPendingDy = 0.0f;
+            m_aimLastSendQpc = NowQpcMs();
+            if (m_session && m_session->IsConnected()) {
+                m_session->SendTouchEvent(kActionDown, kPointerFireTap,
+                    static_cast<int32_t>(std::lround(m_aimPxX)),
+                    static_cast<int32_t>(std::lround(m_aimPxY)), 0xFFFF);
+            }
+        } else {
+            // Left Fire button: keep kPointerFireTap strictly stationary while kPointerMouseAim drags
+            SendNormalizedTouch(kActionDown, kPointerFireTap, m_aimConfig.fireX, m_aimConfig.fireY);
+        }
         return;
     }
 
@@ -833,9 +881,28 @@ void InputEngine::OnMouseUp(HWND viewportHwnd, int x, int y, bool rightButton) {
     }
     if (m_mouseAimLocked.load()) {
         if (m_leftMouseDown) {
-            ReleaseCapture();
-            SendNormalizedTouch(kActionUp, kPointerFireTap, m_aimConfig.fireX, m_aimConfig.fireY);
             m_leftMouseDown = false;
+            if (m_aimConfig.fireX >= 0.50f) {
+                if (m_session && m_session->IsConnected()) {
+                    m_session->SendTouchEvent(kActionUp, kPointerFireTap,
+                        static_cast<int32_t>(std::lround(m_aimPxX)),
+                        static_cast<int32_t>(std::lround(m_aimPxY)), 0);
+                }
+                int32_t sw = (m_session && m_session->GetScreenWidth() > 0) ? m_session->GetScreenWidth() : 1920;
+                int32_t sh = (m_session && m_session->GetScreenHeight() > 0) ? m_session->GetScreenHeight() : 856;
+                GetSafeAimAnchorPx(m_aimConfig, sw, sh, m_aimPxX, m_aimPxY);
+                m_aimPendingDx = 0.0f;
+                m_aimPendingDy = 0.0f;
+                m_aimLastSendQpc = NowQpcMs();
+                if (m_session && m_session->IsConnected()) {
+                    m_session->SendTouchEvent(kActionDown, kPointerMouseAim,
+                        static_cast<int32_t>(std::lround(m_aimPxX)),
+                        static_cast<int32_t>(std::lround(m_aimPxY)), 0xFFFF);
+                }
+                m_aimTouchActive = true;
+            } else {
+                SendNormalizedTouch(kActionUp, kPointerFireTap, m_aimConfig.fireX, m_aimConfig.fireY);
+            }
         }
         return;
     }
@@ -858,10 +925,17 @@ void InputEngine::OnMouseWheel(int x, int y, int wheelDelta) {
 }
 
 void InputEngine::OnRawMouseDelta(HWND /*viewportHwnd*/, LONG dx, LONG dy) {
-    if (!m_mouseAimLocked.load() || !m_aimTouchActive) return;
+    if (!m_mouseAimLocked.load()) return;
+    if (dx == 0 && dy == 0) return;
+
+    bool useFirePointer = (m_leftMouseDown && m_aimConfig.fireEnabled && m_aimConfig.fireX >= 0.50f);
+    if (!useFirePointer && !m_aimTouchActive) return;
+    if (!m_session || !m_session->IsConnected()) return;
+
+    int32_t sw = m_session->GetScreenWidth() > 0 ? m_session->GetScreenWidth() : 1920;
+    int32_t sh = m_session->GetScreenHeight() > 0 ? m_session->GetScreenHeight() : 856;
+
     constexpr float kBaseSens = 0.00072f;
-    float sx = m_aimConfig.sensX;
-    float sy = m_aimConfig.sensY;
     float fdx = static_cast<float>(dx);
     float fdy = static_cast<float>(dy);
     if (m_aimConfig.accel) {
@@ -870,23 +944,48 @@ void InputEngine::OnRawMouseDelta(HWND /*viewportHwnd*/, LONG dx, LONG dy) {
         fdx *= boost;
         fdy *= boost;
     }
-    m_aimCursorX += fdx * kBaseSens * sx;
-    m_aimCursorY += fdy * kBaseSens * sy;
+    float stepPxX = fdx * kBaseSens * m_aimConfig.sensX * static_cast<float>(sw);
+    float stepPxY = fdy * kBaseSens * m_aimConfig.sensY * static_cast<float>(sh);
 
-    float anchorX, anchorY, minX, maxX, minY, maxY;
-    ComputeAimZoneBounds(m_aimZoneX, m_aimZoneY, m_aimZoneW, m_aimZoneH,
-                         m_aimConfig, anchorX, anchorY, minX, maxX, minY, maxY);
+    int64_t nowMs = NowQpcMs();
+    m_aimPendingDx += stepPxX;
+    m_aimPendingDy += stepPxY;
 
-    if (m_aimCursorX <= minX || m_aimCursorX >= maxX || m_aimCursorY <= minY || m_aimCursorY >= maxY) {
-        float edgeX = std::clamp(m_aimCursorX, minX, maxX);
-        float edgeY = std::clamp(m_aimCursorY, minY, maxY);
-        SendNormalizedTouch(kActionUp, kPointerMouseAim, edgeX, edgeY);
-        m_aimCursorX = anchorX;
-        m_aimCursorY = anchorY;
-        SendNormalizedTouch(kActionDown, kPointerMouseAim, m_aimCursorX, m_aimCursorY);
-    } else {
-        SendNormalizedTouch(kActionMove, kPointerMouseAim, m_aimCursorX, m_aimCursorY);
+    // Coalesce sub-millisecond USB bursts while preserving up to 1000 Hz (1 ms) linear aim polling
+    if ((nowMs - m_aimLastSendQpc) < 1 &&
+        std::abs(m_aimPendingDx) < 8.0f &&
+        std::abs(m_aimPendingDy) < 8.0f) {
+        return;
     }
+
+    m_aimPxX += m_aimPendingDx;
+    m_aimPxY += m_aimPendingDy;
+    m_aimPendingDx = 0.0f;
+    m_aimPendingDy = 0.0f;
+    m_aimLastSendQpc = nowMs;
+
+    uint64_t activePid = useFirePointer ? kPointerFireTap : kPointerMouseAim;
+
+    // Massive safety recenter only if pointer ever drifts past +/- 15000 px
+    if (std::abs(m_aimPxX) > 15000.0f || std::abs(m_aimPxY) > 15000.0f) {
+        m_session->SendTouchEvent(kActionUp, activePid,
+            static_cast<int32_t>(std::lround(m_aimPxX)),
+            static_cast<int32_t>(std::lround(m_aimPxY)), 0);
+        if (useFirePointer) {
+            m_aimPxX = m_aimConfig.fireX * static_cast<float>(sw);
+            m_aimPxY = m_aimConfig.fireY * static_cast<float>(sh);
+        } else {
+            GetSafeAimAnchorPx(m_aimConfig, sw, sh, m_aimPxX, m_aimPxY);
+        }
+        m_session->SendTouchEvent(kActionDown, activePid,
+            static_cast<int32_t>(std::lround(m_aimPxX)),
+            static_cast<int32_t>(std::lround(m_aimPxY)), 0xFFFF);
+        return;
+    }
+
+    m_session->SendTouchEvent(kActionMove, activePid,
+        static_cast<int32_t>(std::lround(m_aimPxX)),
+        static_cast<int32_t>(std::lround(m_aimPxY)), 0xFFFF);
 }
 
 void InputEngine::UpdateWasdJoystick() {

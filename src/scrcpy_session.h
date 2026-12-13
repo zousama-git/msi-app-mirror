@@ -50,6 +50,9 @@ public:
     bool SendBackOrScreenOn();
     bool SendRotateDevice();
     bool SendSetDisplayPower(bool on);
+    bool SendResetVideo();
+
+    uint32_t GetVideoResetCount() const { return m_videoResetCount.load(); }
 
     void RequestReconnect();
     void SetAudioOutputVolume(int volumePercent, bool muted);
@@ -107,6 +110,7 @@ private:
     std::atomic<bool> m_forceReconnect{false};
     std::atomic<uint16_t> m_screenWidth{1080};
     std::atomic<uint16_t> m_screenHeight{2400};
+    std::atomic<uint32_t> m_videoResetCount{0};
 
     std::thread m_watcherThread;
 };

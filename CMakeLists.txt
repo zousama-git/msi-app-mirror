@@ -132,6 +132,7 @@ if(JAVAC_EXE AND JAVA_EXE AND EXISTS "${ANDROID_JAR}" AND EXISTS "${D8_JAR}")
             --lib "${ANDROID_JAR}"
             --output "${SERVER_JAR_OUT}.zip"
             "${SERVER_CLASSES_DIR}/com/genymobile/scrcpy/Server.class"
+            "${SERVER_CLASSES_DIR}/com/genymobile/scrcpy/Server$1.class"
             "${SERVER_CLASSES_DIR}/com/genymobile/scrcpy/Server$PointerSlot.class"
             "${SERVER_CLASSES_DIR}/com/genymobile/scrcpy/Server$FakeContext.class"
             "${SERVER_CLASSES_DIR}/com/genymobile/scrcpy/AppListExporter.class"

@@ -117,7 +117,13 @@
         if (!el.classList.contains("hidden")) {
           const r = el.getBoundingClientRect();
           if (r.width > 0 && r.height > 0) {
-            rects.push({ x: r.left, y: r.top, w: r.width, h: r.height });
+            const pad = 4;
+            rects.push({
+              x: Math.max(0, r.left - pad),
+              y: Math.max(0, r.top - pad),
+              w: r.width + pad * 2,
+              h: r.height + pad * 2,
+            });
           }
         }
       });
@@ -2204,6 +2210,13 @@
   const openSettingsModal = () => {
     postToNative({ type: "refresh_audio_devices" });
     syncSettingsToUi();
+    document.querySelectorAll(".set-nav-item").forEach((n) => n.classList.remove("active"));
+    document.querySelectorAll(".set-pane").forEach((p) => p.classList.add("hidden"));
+    const perfNav = document.querySelector('.set-nav-item[data-pane="panePerformance"]');
+    if (perfNav) perfNav.classList.add("active");
+    if ($("panePerformance")) $("panePerformance").classList.remove("hidden");
+    const panesEl = document.querySelector(".settings-panes");
+    if (panesEl) panesEl.scrollTop = 0;
     $("modalSettingsBackdrop").classList.remove("hidden");
     postToNative({ type: "focus_webview" });
     syncHitRegions();

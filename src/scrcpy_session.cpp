@@ -17,7 +17,32 @@ bool RecvExact(SOCKET s, uint8_t* dst, size_t len) {
     size_t total = 0;
     while (total < len) {
         int r = recv(s, reinterpret_cast<char*>(dst + total), static_cast<int>(len - total), 0);
-        if (r <= 0) return false;
+        if (r == 0) return false;
+        if (r == SOCKET_ERROR) {
+            if (WSAGetLastError() == WSAETIMEDOUT) continue;
+            return false;
+        }
+        total += static_cast<size_t>(r);
+    }
+    return true;
+}
+
+bool RecvHeaderWithTimeout(SOCKET s, uint8_t* dst, size_t len, bool& outTimedOut) {
+    outTimedOut = false;
+    size_t total = 0;
+    while (total < len) {
+        int r = recv(s, reinterpret_cast<char*>(dst + total), static_cast<int>(len - total), 0);
+        if (r == 0) return false;
+        if (r == SOCKET_ERROR) {
+            if (WSAGetLastError() == WSAETIMEDOUT) {
+                if (total == 0) {
+                    outTimedOut = true;
+                    return false;
+                }
+                continue;
+            }
+            return false;
+        }
         total += static_cast<size_t>(r);
     }
     return true;
@@ -354,6 +379,11 @@ void ScrcpySession::RunAudioLoop(uint16_t audioPort) {
     if (aSock == INVALID_SOCKET) return;
 
     {
+        int rcvBuf = 32768;
+        setsockopt(aSock, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&rcvBuf), sizeof(rcvBuf));
+    }
+
+    {
         std::lock_guard<std::mutex> lock(m_ctrlMutex);
         m_audioSock = aSock;
     }
@@ -366,10 +396,14 @@ void ScrcpySession::RunAudioLoop(uint16_t audioPort) {
     wfx.nBlockAlign = 4;
     wfx.nAvgBytesPerSec = 48000 * 4;
 
+    HANDLE hWaveEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     UINT activeOutDevId = m_waveOutDeviceId.load();
     HWAVEOUT hWaveOut = nullptr;
-    if (waveOutOpen(&hWaveOut, activeOutDevId, &wfx, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) {
-        if (waveOutOpen(&hWaveOut, WAVE_MAPPER, &wfx, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) {
+    DWORD_PTR cbParam = reinterpret_cast<DWORD_PTR>(hWaveEvent);
+    DWORD cbFlags = hWaveEvent ? CALLBACK_EVENT : CALLBACK_NULL;
+    if (waveOutOpen(&hWaveOut, activeOutDevId, &wfx, cbParam, 0, cbFlags) != MMSYSERR_NOERROR) {
+        if (waveOutOpen(&hWaveOut, WAVE_MAPPER, &wfx, cbParam, 0, cbFlags) != MMSYSERR_NOERROR) {
+            if (hWaveEvent) CloseHandle(hWaveEvent);
             std::lock_guard<std::mutex> lock(m_ctrlMutex);
             if (m_audioSock == aSock) {
                 closesocket(m_audioSock);
@@ -379,7 +413,7 @@ void ScrcpySession::RunAudioLoop(uint16_t audioPort) {
         }
     }
 
-    constexpr int kNumBufs = 6;
+    constexpr int kNumBufs = 4;
     constexpr int kBufBytes = 4096;
     std::vector<std::vector<int16_t>> buffers(kNumBufs, std::vector<int16_t>(kBufBytes / 2));
     std::vector<WAVEHDR> headers(kNumBufs);
@@ -398,6 +432,25 @@ void ScrcpySession::RunAudioLoop(uint16_t audioPort) {
     while (m_audioActive.load() && m_running.load()) {
         if (!RecvExact(aSock, recvBuf.data(), kBufBytes)) break;
 
+        if (m_recorder && m_recorder->IsRecording()) {
+            m_recorder->OnAudioPcm(recvBuf.data(), kBufBytes);
+        }
+
+        // Prevent long-session audio drift/lag by draining stale queued PCM from the TCP socket
+        u_long avail = 0;
+        if (ioctlsocket(aSock, FIONREAD, &avail) == 0 && avail >= static_cast<u_long>(kBufBytes * 4)) {
+            int drained = 0;
+            while (avail >= static_cast<u_long>(kBufBytes * 2) && drained < 64 &&
+                   m_audioActive.load() && m_running.load()) {
+                if (!RecvExact(aSock, recvBuf.data(), kBufBytes)) break;
+                if (m_recorder && m_recorder->IsRecording()) {
+                    m_recorder->OnAudioPcm(recvBuf.data(), kBufBytes);
+                }
+                ++drained;
+                if (ioctlsocket(aSock, FIONREAD, &avail) != 0) break;
+            }
+        }
+
         UINT desiredDevId = m_waveOutDeviceId.load();
         if (desiredDevId != activeOutDevId) {
             waveOutReset(hWaveOut);
@@ -407,8 +460,8 @@ void ScrcpySession::RunAudioLoop(uint16_t audioPort) {
             waveOutClose(hWaveOut);
             hWaveOut = nullptr;
             activeOutDevId = desiredDevId;
-            if (waveOutOpen(&hWaveOut, activeOutDevId, &wfx, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) {
-                if (waveOutOpen(&hWaveOut, WAVE_MAPPER, &wfx, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) {
+            if (waveOutOpen(&hWaveOut, activeOutDevId, &wfx, cbParam, 0, cbFlags) != MMSYSERR_NOERROR) {
+                if (waveOutOpen(&hWaveOut, WAVE_MAPPER, &wfx, cbParam, 0, cbFlags) != MMSYSERR_NOERROR) {
                     break;
                 }
             }
@@ -420,16 +473,14 @@ void ScrcpySession::RunAudioLoop(uint16_t audioPort) {
             lastWavePct = -1;
         }
 
-        if (m_recorder && m_recorder->IsRecording()) {
-            m_recorder->OnAudioPcm(recvBuf.data(), kBufBytes);
+        while ((headers[nextIdx].dwFlags & WHDR_DONE) == 0 && m_audioActive.load() && m_running.load()) {
+            if (hWaveEvent) {
+                WaitForSingleObject(hWaveEvent, 30);
+            } else {
+                Sleep(1);
+            }
         }
-
-        int waitSpins = 0;
-        while ((headers[nextIdx].dwFlags & WHDR_DONE) == 0 && m_audioActive.load() && waitSpins < 20) {
-            Sleep(2);
-            ++waitSpins;
-        }
-        if (!m_audioActive.load()) break;
+        if (!m_audioActive.load() || !m_running.load()) break;
 
         bool muted = m_audioMuted.load() || !m_audioEnabled.load();
         int pct = m_audioVolPercent.load();
@@ -465,6 +516,7 @@ void ScrcpySession::RunAudioLoop(uint16_t audioPort) {
         waveOutUnprepareHeader(hWaveOut, &headers[i], sizeof(WAVEHDR));
     }
     waveOutClose(hWaveOut);
+    if (hWaveEvent) CloseHandle(hWaveEvent);
 }
 
 void ScrcpySession::WatcherLoop() {
@@ -580,9 +632,9 @@ bool ScrcpySession::ConnectAndStream(const std::string& serial) {
         return false;
     }
 
-    // Reset receive timeout to blocking for continuous video stream
-    DWORD noTimeout = 0;
-    setsockopt(vidSock, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&noTimeout), sizeof(noTimeout));
+    // Set 500 ms receive timeout so the client-side RESET_VIDEO watchdog can detect silent encoder stalls
+    DWORD watchdogTimeoutMs = 500;
+    setsockopt(vidSock, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&watchdogTimeoutMs), sizeof(watchdogTimeoutMs));
 
     nameBuf[63] = 0;
     std::string modelName(reinterpret_cast<char*>(nameBuf));
@@ -635,9 +687,31 @@ bool ScrcpySession::ConnectAndStream(const std::string& serial) {
     uint8_t hdr[12]{};
     constexpr uint64_t kFlagConfig = 1ULL << 63;
     constexpr uint64_t kFlagKeyFrame = 1ULL << 62;
+    ULONGLONG lastFrameTick = GetTickCount64();
+    ULONGLONG lastResetSentTick = 0;
 
     while (m_running.load() && !m_forceReconnect.load()) {
-        if (!RecvExact(vidSock, hdr, 12)) break;
+        bool timedOut = false;
+        if (!RecvHeaderWithTimeout(vidSock, hdr, 12, timedOut)) {
+            if (timedOut) {
+                ULONGLONG now = GetTickCount64();
+                if (now - lastFrameTick >= 3000 && now - lastResetSentTick >= 3000) {
+                    lastResetSentTick = now;
+                    m_videoResetCount.fetch_add(1);
+                    setDiag("watchdog RESET_VIDEO triggered");
+                    if (!SendResetVideo()) {
+                        break;
+                    }
+                }
+                if (now - lastFrameTick >= 10000) {
+                    setDiag("video stream stalled >10s, reconnecting");
+                    break;
+                }
+                continue;
+            }
+            break;
+        }
+        lastFrameTick = GetTickCount64();
 
         uint64_t ptsAndFlags = ReadBE64(hdr);
         uint32_t pktSize = ReadBE32(hdr + 8);
@@ -708,8 +782,8 @@ bool ScrcpySession::SendTouchEvent(uint8_t action, uint64_t pointerId, int32_t x
     WriteBE16(msg + 18, m_screenWidth.load());
     WriteBE16(msg + 20, m_screenHeight.load());
     WriteBE16(msg + 22, pressure);
-    WriteBE32(msg + 24, 1); // AMOTION_EVENT_BUTTON_PRIMARY
-    WriteBE32(msg + 28, action == 1 ? 0 : 1);
+    WriteBE32(msg + 24, 0); // actionButton = 0 for touchscreen events
+    WriteBE32(msg + 28, 0); // buttons = 0 so mouse button flags don't interfere with touch routing
     return SendControlRaw(msg, sizeof(msg));
 }
 
@@ -752,4 +826,9 @@ bool ScrcpySession::SendRotateDevice() {
 bool ScrcpySession::SendSetDisplayPower(bool on) {
     uint8_t msg[2] = {10, static_cast<uint8_t>(on ? 1 : 0)};
     return SendControlRaw(msg, 2);
+}
+
+bool ScrcpySession::SendResetVideo() {
+    uint8_t msg[1] = {17}; // SC_CONTROL_MSG_TYPE_RESET_VIDEO
+    return SendControlRaw(msg, 1);
 }

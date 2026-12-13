@@ -45,8 +45,8 @@ struct AimPanShootConfig {
     int crosshairOpacity{100};
     std::string crosshairColor{"#FFFFFF"};
     bool fireEnabled{true};
-    float fireX{0.8242f};
-    float fireY{0.7898f};
+    float fireX{0.1218f};
+    float fireY{0.4683f};
     bool lookAroundEnabled{false};
     float freeLookX{-1.0f};
     float freeLookY{-1.0f};
@@ -190,9 +190,12 @@ private:
     float m_dpadRadius{0.085f};
     bool m_dpadEnabled{true};
 
-    float m_aimCursorX{0.75f};
-    float m_aimCursorY{0.50f};
+    float m_aimPxX{700.0f};
+    float m_aimPxY{420.0f};
     bool m_aimTouchActive{false};
+    int64_t m_aimLastSendQpc{0};
+    float m_aimPendingDx{0.0f};
+    float m_aimPendingDy{0.0f};
     float m_aimZoneX{0.50f};
     float m_aimZoneY{0.00f};
     float m_aimZoneW{0.50f};

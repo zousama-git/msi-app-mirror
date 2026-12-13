@@ -2264,9 +2264,9 @@ body.msi-cursor * {
 .ce-canvas {
   flex: 1;
   position: relative;
-  background: transparent;
-  pointer-events: none;
-  overflow: hidden;
+  background: rgba(0, 0, 0, 0.5);
+  pointer-events: auto;
+  overflow: visible;
 }
 
 .ce-sidebar {
